@@ -4,16 +4,16 @@ Colour histograms tell the two teams apart but hardly the players within a team 
 trained on many people's crops gives a 512-d embedding where the same person in two frames, or in the two
 cameras, is close; the box-level tracker uses it to link tracklets and to pair the cameras (pipeline.align).
 
-Install (Python 3.14; boxmot 12's own pins - numpy==1.26.4, opencv-python<5, torchvision<0.18 - do not install
-there and would replace this project's numpy / OpenCV, so boxmot goes in without its dependencies):
+Install (boxmot's own pins - numpy==1.26.4, opencv-python<5, torchvision<0.18 - do not install on new Pythons and
+would replace this project's numpy / OpenCV, so boxmot goes in without its dependencies):
 
     pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128    # GPU build (or plain pip: CPU)
     pip install -e ".[reid]"            # the light deps boxmot's ReID path imports: filterpy ftfy gdown lap loguru
                                         # pandas pyyaml regex scikit-learn (+ torch / torchvision if not yet there)
-    pip install --no-deps boxmot        # tested with 12.0.2
+    pip install --no-deps boxmot        # tested with 12.0.2 and 26.0.0
 
-boxmot asks for lapx; the `lap` package provides the same module and installs on 3.14. Weights: FUTSAL_REID_WEIGHTS,
-else C:/Users/user/dev/models/osnet_ain_x1_0_msmt17.pt, else boxmot downloads them on first use.
+boxmot asks for lapx; the `lap` package provides the same module. Weights: FUTSAL_REID_WEIGHTS, else the model
+registry's "reid" (configs/models.toml, FUTSAL_MODELS/reid/), else boxmot downloads them on first use.
 """
 from __future__ import annotations
 
@@ -23,17 +23,17 @@ from typing import Callable
 
 import numpy as np
 
-DEFAULT_WEIGHTS = "osnet_ain_x1_0_msmt17.pt"
-LOCAL_WEIGHTS = Path("C:/Users/user/dev/models") / DEFAULT_WEIGHTS
 DIM = 512
 
 
 def default_weights() -> str:
-    """FUTSAL_REID_WEIGHTS, else the local model folder, else the bare name (boxmot downloads it)."""
+    """FUTSAL_REID_WEIGHTS, else configs/models.toml "reid" (FUTSAL_MODELS/reid/osnet_ain_x1_0_msmt17.pt), else its
+    fallback, the bare name (boxmot downloads it)."""
     env = os.environ.get("FUTSAL_REID_WEIGHTS")
     if env:
         return env
-    return str(LOCAL_WEIGHTS) if LOCAL_WEIGHTS.exists() else DEFAULT_WEIGHTS
+    from futsal import models
+    return models.resolve("reid")
 
 
 def reid_embedder(weights: str | None = None, device: str | None = None,
@@ -48,7 +48,7 @@ def reid_embedder(weights: str | None = None, device: str | None = None,
     except ImportError as e:
         raise ImportError("ReID 임베딩에는 torch와 boxmot이 필요합니다: "
                           'pip install -e ".[reid]" 후 pip install --no-deps boxmot '
-                          "(자세한 설치 순서는 futsal/detect/reid.py 맨 위 설명)") from e
+                          f"(자세한 설치 순서는 futsal/detect/reid.py 맨 위 설명). 원인: {e}") from e
     w = Path(weights or default_weights())
     if w.parent == Path(".") and not w.exists():
         w = WEIGHTS / w.name                      # boxmot downloads known models into its own weights folder

@@ -1,4 +1,4 @@
-"""Tracking result video for an experiment result (same layout as futsal.pipeline.trackview: two camera panels + 2D map + ID events).
+"""Tracking result video for an experiment result (same layout as futsal.viz.trackview: two camera panels + 2D map + ID events).
 
 python research/render_result.py final_d --start-s 600 --duration 180
   --start-s is the cam1 clock (the cache window is 540-900 s). Writes research/videos/<name>_<start>.mp4 (+ .csv events).
@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import ROOT, Data, load_tracks
 from futsal.detect.person import Detection
 from futsal.analytics.tracks import PlayerTrack, TrackSet
-from futsal.pipeline.trackview import find_events, render, _fmt
+from futsal.analytics.events import find_events, fmt_time as _fmt
+from futsal.viz.trackview import render
 from blocks import team_vote
 
 if __name__ == "__main__":

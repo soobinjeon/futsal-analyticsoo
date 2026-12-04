@@ -1,1 +1,1 @@
-"""Per-player results: tracks.json format (tracks.py) and Kalman-smoothed distance / speed / heatmap metrics (metrics.py)."""
+"""Per-player results: tracks.json format (tracks.py), distance / speed / heatmap metrics (metrics.py), ID events (events.py)."""

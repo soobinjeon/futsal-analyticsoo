@@ -4,7 +4,7 @@
 약속을 바꿀 때는 두 저장소 담당이 함께 정하고 이 문서를 같이 고칩니다.
 
 ```
-[앱] 녹화 ──① 영상 파일──▶ [이 저장소] src/futsal/calib/auto_match.py → python -m futsal.pipeline.trackview → tracks.json
+[앱] 녹화 ──① 영상 파일──▶ [이 저장소] futsal.calib.auto_match → futsal.pipeline.analyze → tracks.json
                                                                                      │
 [앱 결과 화면] ◀── GET /summary ── [앱 서버] ◀──② 위치 기록 (service/app_server)────────┘
 ```
@@ -26,14 +26,15 @@
 
 ## 새 경기 분석 (이 저장소)
 
-```powershell
-cd calibration
-python auto_match.py ..\videos\Playbook_<경기>_A_<..>.mp4 ..\videos\Playbook_<경기>_B_<..>.mp4 --match <경기> --yes
-cd ..
-python -m futsal.pipeline.trackview --video videos\Playbook_<경기>_A_<..>.mp4 videos\Playbook_<경기>_B_<..>.mp4 --start <초> --duration <초> --out runs\<경기>
+영상은 `FUTSAL_VIDEOS/<경기>/`(기본 `~/dataset/futsal/videos/<경기>/`)에 둡니다.
+
+```bash
+V=~/dataset/futsal/videos/<경기>
+python -m futsal.calib.auto_match $V/Playbook_<경기>_A_<..>.mp4 $V/Playbook_<경기>_B_<..>.mp4 --match <경기> --yes
+python -m futsal.pipeline.analyze --video $V/Playbook_<경기>_A_<..>.mp4 $V/Playbook_<경기>_B_<..>.mp4 --start <초> --duration <초>
 ```
 
-- auto_match에는 `training/court/seg_best.ts`(저장소에 없음)와 torch가 필요합니다. torch가 없으면 경고 한 줄만 남기고 약한 방법으로 넘어갑니다.
+- auto_match에는 코트 분할 모델(`configs/models.toml`의 `court_seg`, 저장소에 없음)과 torch가 필요합니다. 모델이 없으면 경고 한 줄만 남기고 약한 방법으로 넘어갑니다.
 - 1분 시험 출력에 `data/matches/<경기>/sync.json 에서 읽음`과 `시간별 보정 data/matches/<경기>/calib_cam1.json`이 나와야 합니다. `시간 차를 모르는 영상이라 0으로 둡니다`나 `data/matches/1008`이 나오면 멈추고 보정 폴더를 확인합니다.
 - `data/matches/<경기>/`에는 auto_match 확인용 오버레이 사진(사람이 보임)이 생깁니다. 저장소에 올리기 전에 빼 주세요.
 

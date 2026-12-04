@@ -4,10 +4,13 @@ import os
 
 import cv2
 import numpy as np
+import pytest
 
 from futsal import Court
 from futsal.calib import calibtool
-from futsal.pipeline import trackview
+from futsal.pipeline import analyze
+from futsal.analytics import events
+from futsal.pipeline import match
 from futsal.detect import person as detect
 from futsal.sim import layout, scenario, video
 
@@ -57,9 +60,9 @@ def test_trackview_end_to_end(tmp_path):
         (out / "taps.json").write_text(json.dumps({"at": 3.0, "width": int(cam.width * SCALE), "height": int(cam.height * SCALE),
                                                    "court": [40, 20], "taps": _taps(cam)}))
         calibtool.fit(str(out / "taps.json"))
-        cals[name] = trackview.load_calibration(str(out / "calib.json"))
+        cals[name] = match.load_calibration(str(out / "calib.json"))
     out_dir = str(tmp_path / "tv")
-    res = trackview.run(paths, cals, {"cam1": (0.0, 0.0), "cam2": (0.0, 0.0)}, start=2.0, duration=6.0, out_dir=out_dir,
+    res = analyze.run(paths, cals, {"cam1": (0.0, 0.0), "cam2": (0.0, 0.0)}, start=2.0, duration=6.0, out_dir=out_dir,
                         detector_factory=lambda c: detect.synthetic_detector(video.background(cams[c], COURT, SCALE), video.VEST_TO_TEAM),
                         court=COURT)
     assert res["frames"] == 60
@@ -75,7 +78,7 @@ def test_trackview_end_to_end(tmp_path):
     assert tr["n_frames"] == 60 and tr["start"] == 2.0
     assert open(os.path.join(out_dir, "events.csv"), encoding="utf-8-sig").readline().startswith("시각(cam1)")
     # second run reuses the cached detections
-    res2 = trackview.run(paths, cals, {"cam1": (0.0, 0.0), "cam2": (0.0, 0.0)}, start=2.0, duration=6.0, out_dir=out_dir,
+    res2 = analyze.run(paths, cals, {"cam1": (0.0, 0.0), "cam2": (0.0, 0.0)}, start=2.0, duration=6.0, out_dir=out_dir,
                          detector_factory=lambda c: (_ for _ in ()).throw(AssertionError("should use cache")), court=COURT)
     assert res2["ids"] == res["ids"]
 
@@ -86,10 +89,38 @@ def test_find_events_flags_mid_pitch_breaks_only():
     a = np.full((n, 2), np.nan); a[:60] = [20, 10]                 # lost in the centre at frame 59
     b = np.full((n, 2), np.nan); b[30:] = [0.5, 10]                # appears on the goal line: a real entry
     c = np.tile([10.0, 10.0], (n, 1))                              # whole window
-    ev = trackview.find_events(TrackSet(40, 20, 10, [PlayerTrack(1, "A", a), PlayerTrack(2, "A", b), PlayerTrack(3, "B", c)]), COURT)
+    ev = events.find_events(TrackSet(40, 20, 10, [PlayerTrack(1, "A", a), PlayerTrack(2, "A", b), PlayerTrack(3, "B", c)]), COURT)
     assert [(e["id"], e["kind"]) for e in ev] == [(1, "lost")]
     # no calibration for the first 4 s and the last 3 s (nobody has a position): those edges are no ID changes
     blind = lambda xy: np.where((np.arange(n) >= 40)[:, None] & (np.arange(n) < 70)[:, None], xy, np.nan)
-    ev = trackview.find_events(TrackSet(40, 20, 10, [PlayerTrack(4, "A", blind(c)), PlayerTrack(5, "B", blind(c + 5))]), COURT)
+    ev = events.find_events(TrackSet(40, 20, 10, [PlayerTrack(4, "A", blind(c)), PlayerTrack(5, "B", blind(c + 5))]), COURT)
     assert ev == []
-    assert trackview.find_events(TrackSet(40, 20, 10, []), COURT) == []
+    assert events.find_events(TrackSet(40, 20, 10, []), COURT) == []
+
+
+def test_analyze_records_its_inputs_for_a_later_render(tmp_path, monkeypatch):
+    """analyze() (what the CLI and the service call) puts the videos, calibration folders and court into
+    summary["inputs"], so futsal.viz.trackview can render the check video again from the run folder alone."""
+    from futsal.detect import reid
+    seen = {}
+    monkeypatch.setattr(reid, "reid_embedder", lambda: "embedder")
+    monkeypatch.setattr(analyze, "run", lambda *a, **kw: seen.update(kw) or {
+        "tracker": kw["ids"], "ids": 0, "ids_over_half": 0, "events": 0})
+    res = analyze.analyze(["20261008_170919_sync.mp4", "20261008_171122_sync.mp4"], 600, 30, str(tmp_path / "o"))
+    inputs = seen["summary"]["inputs"]
+    assert list(inputs["videos"]) == ["cam1", "cam2"] and inputs["videos"]["cam1"] == os.path.abspath("20261008_170919_sync.mp4")
+    assert [os.path.basename(d) for d in inputs["calib_dirs"]] == ["1008", "1008"] and inputs["court"] == "40x20"
+    assert res["out"] == str(tmp_path / "o") and res["files"][0] == str(tmp_path / "o" / "tracks.json")
+    with pytest.raises(analyze.InputError, match="개수"):          # bad inputs stop before anything runs
+        analyze.analyze(["a.mp4", "b.mp4"], 0, 30, str(tmp_path / "p"), analyze.Options(offsets=[0.0]))
+
+
+def test_render_run_needs_the_recorded_inputs(tmp_path):
+    from futsal.viz import trackview
+    (tmp_path / "summary.json").write_text(json.dumps({"offsets": {}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="inputs"):
+        trackview.render_run(str(tmp_path))
+    (tmp_path / "summary.json").write_text(json.dumps({"inputs": {"videos": {"cam1": str(tmp_path / "gone.mp4")}}}),
+                                           encoding="utf-8")
+    with pytest.raises(ValueError, match="gone.mp4"):
+        trackview.render_run(str(tmp_path))

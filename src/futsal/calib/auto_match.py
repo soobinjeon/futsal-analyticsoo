@@ -1,4 +1,4 @@
-"""새 경기 영상 2개 -> 클릭 없이 경기 전체 캘리브레이션 (out/<경기>/). 팀 파이프라인(futsal.pipeline.trackview)이 바로 읽는다.
+"""새 경기 영상 2개 -> 클릭 없이 경기 전체 캘리브레이션 (out/<경기>/). 팀 파이프라인(futsal.pipeline.analyze)이 바로 읽는다.
 
     python auto_match.py cam1.mp4 cam2.mp4 --match 1120            # 오버레이를 보고 터미널에서 승인
     python auto_match.py cam1.mp4 cam2.mp4 --match 1120 --yes      # 확인 없이 자동 승인
@@ -9,7 +9,7 @@
      out/<경기>/auto_overlay_cam<N>.jpg에 저장
   2. 승인(사람 또는 --yes) -> calib_service.accept: 경기 전체 추적 (CPU 카메라당 약 7~12분, 두 카메라를 동시에)
   3. out/<경기>/calib_cam<N>.json  경기 전체 시간별 캘리브레이션 (court_map.load, 팀 nearfar.team_timeline)
-     out/<경기>/H_cam<N>.json      기준 시점 하나의 캘리브레이션 (court_map.load_anchor, 팀 trackview가 있는지 확인)
+     out/<경기>/H_cam<N>.json      기준 시점 하나의 캘리브레이션 (court_map.load_anchor, 팀 파이프라인이 있는지 확인)
 자동 인식이 실패한 카메라는 calibrate.py(7클릭)로 수동 보정하라고 안내한다.
 
 H_cam<N>.json과 calib_cam<N>.json의 img_pts / world는 사람이 찍은 점이 아니라, 7클릭 지점을 자동 결과 행렬로 화면에
@@ -23,7 +23,7 @@ H_cam<N>.json과 calib_cam<N>.json의 img_pts / world는 사람이 찍은 점이
   두 영상의 소리를 팀 저장소의 futsal.sync.align_segments(1분 구간마다 소리 패턴을 맞춰 중앙값, 손뼉 없어도 됨)로
   맞춰 "cam1 시각 = cam2 시각 + offset"을 구하고, 10/8·11/3과 같은 sync.json 형식으로 쓴다. 다만 시작을 맞춘 사본
   (<이름>_sync.mp4)은 실제로 만들지 않는다 (가상 사본, "virtual": true): 두 영상이 같은 순간이 되는 원본 시각을
-  source_time_of_output_0_s로 적으면 court_map.load(사본 시각)와 팀 nearfar.find_video / trackview(원본 영상의
+  source_time_of_output_0_s로 적으면 court_map.load(사본 시각)와 팀 nearfar.find_video / futsal.pipeline.match(원본 영상의
   시간 차 = 두 값의 차)가 이 파일만으로 맞게 돈다. 시계 속도 차(drift)는 경기 가운데의 값으로 접는다.
   소리는 ffmpeg로 읽는다 (PATH에 없으면 imageio-ffmpeg에 든 것). futsal.sync는 설치된 futsal 패키지, 또는 이 폴더의
   ../src (팀 저장소 안의 futsal/calib/)나 ../team/src에서 찾는다. 찾지 못하거나 소리가 없으면 --offset 초로 직접 넣는다.
@@ -283,7 +283,7 @@ def main(argv=None):
                     print(f"주의: {info['warning']}", flush=True)
             except (RuntimeError, subprocess.CalledProcessError, OSError) as e:
                 print(f"두 카메라 시간 차를 재지 못했습니다 ({e}). 나중에 --offset 초 로 다시 실행하거나 "
-                      "python -m futsal.sync 결과를 trackview --offset에 넣으세요", flush=True)
+                      "python -m futsal.sync 결과를 futsal.pipeline.analyze --offset에 넣으세요", flush=True)
 
     if a.sync_only:
         return 0 if os.path.exists(sync_path) else 1
@@ -323,11 +323,11 @@ def main(argv=None):
     with open(state_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(state, f, indent=1, ensure_ascii=False)
     if os.path.exists(sync_path):
-        print(f"팀 파이프라인: python -m futsal.pipeline.trackview --video <cam1> <cam2> ... (팀 저장소의 data/matches/{a.match}에 "
+        print(f"팀 파이프라인: python -m futsal.pipeline.analyze --video <cam1> <cam2> ... (팀 저장소의 data/matches/{a.match}에 "
               "있으면 보정과 시간 차를 sync.json에서 알아서 찾음, 다른 곳이면 --team-calib "
               f"{out_dir} --offset 0 <offset_a_minus_b_s>)")
     else:
-        print(f"팀 파이프라인: python -m futsal.pipeline.trackview --video <cam1> <cam2> --team-calib {out_dir} "
+        print(f"팀 파이프라인: python -m futsal.pipeline.analyze --video <cam1> <cam2> --team-calib {out_dir} "
               "--offset 0 <python -m futsal.sync 결과> ...")
     return 1 if failed else 0
 

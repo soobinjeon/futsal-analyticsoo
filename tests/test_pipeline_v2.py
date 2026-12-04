@@ -213,7 +213,8 @@ def test_trackview_runs_v2_with_reid_and_caches_it(tmp_path, monkeypatch):
     import cv2
 
     from futsal.calib import calibtool
-    from futsal.pipeline import trackview
+    from futsal.pipeline import analyze
+    from futsal.pipeline import match
     from futsal.detect import person as detect
     from futsal.sim import video
     from test_trackview import SCALE, _setup, _taps
@@ -227,7 +228,7 @@ def test_trackview_runs_v2_with_reid_and_caches_it(tmp_path, monkeypatch):
                                                    "height": int(cam.height * SCALE), "court": [40, 20],
                                                    "taps": _taps(cam)}))
         calibtool.fit(str(out / "taps.json"))
-        cals[name] = trackview.load_calibration(str(out / "calib.json"))
+        cals[name] = match.load_calibration(str(out / "calib.json"))
     calls = []
 
     def embed(frame, xyxy):
@@ -240,10 +241,10 @@ def test_trackview_runs_v2_with_reid_and_caches_it(tmp_path, monkeypatch):
     out_dir = str(tmp_path / "tv")
     sync = {"cam1": (0.0, 0.0), "cam2": (0.0, 0.0)}
     tracked = []
-    build = trackview.build_tracks
-    monkeypatch.setattr(trackview, "build_tracks", lambda court, dets, *a, **kw: tracked.append(
+    build = analyze.build_tracks
+    monkeypatch.setattr(analyze, "build_tracks", lambda court, dets, *a, **kw: tracked.append(
         {c: np.array([d.reid for d in ds]) for c, ds in dets.items()}) or build(court, dets, *a, **kw))
-    res = trackview.run(paths, cals, sync, start=2.0, duration=4.0, out_dir=out_dir, detector_factory=factory,
+    res = analyze.run(paths, cals, sync, start=2.0, duration=4.0, out_dir=out_dir, detector_factory=factory,
                         court=court, embedder=embed)
     first = open(os.path.join(out_dir, "tracks.json"), "rb").read()
     assert res["tracker"] == "v2" and calls and res["frames"] == 40 and 6 <= res["ids_over_half"] <= 14
@@ -255,7 +256,7 @@ def test_trackview_runs_v2_with_reid_and_caches_it(tmp_path, monkeypatch):
     assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 40
     # cached detections (with their embeddings) are reused
     n = len(calls)
-    again = trackview.run(paths, cals, sync, start=2.0, duration=4.0, out_dir=out_dir,
+    again = analyze.run(paths, cals, sync, start=2.0, duration=4.0, out_dir=out_dir,
                           detector_factory=lambda c: (_ for _ in ()).throw(AssertionError("should use cache")),
                           court=court, embedder=embed)
     assert len(calls) == n and again["tracker"] == "v2" and again["ids"] == res["ids"]
@@ -270,14 +271,14 @@ def test_trackview_runs_v2_with_reid_and_caches_it(tmp_path, monkeypatch):
         assert meta["video_bytes"] == os.path.getsize(paths[cam])
         meta.pop("video_bytes")
         detect.save(d, cache, **meta)
-    trackview.run(paths, cals, sync, start=2.0, duration=4.0, out_dir=out_dir, video=False,
+    analyze.run(paths, cals, sync, start=2.0, duration=4.0, out_dir=out_dir, video=False,
                   detector_factory=lambda c: (_ for _ in ()).throw(AssertionError("should use cache")),
                   court=court, embedder=embed)
     cache = os.path.join(out_dir, "det_cam1.json")
     d, meta = detect.load(cache)
     detect.save(d, cache, **{**meta, "video_bytes": 1})
     with pytest.raises(AssertionError, match="detects again"):
-        trackview.run(paths, cals, sync, start=2.0, duration=4.0, out_dir=out_dir, video=False,
+        analyze.run(paths, cals, sync, start=2.0, duration=4.0, out_dir=out_dir, video=False,
                       detector_factory=lambda c: (_ for _ in ()).throw(AssertionError("detects again")),
                       court=court, embedder=embed)
 

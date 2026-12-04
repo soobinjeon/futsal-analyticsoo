@@ -158,7 +158,7 @@ python topdown.py --photo --lines  # out/topdown_photo.jpg: 실제 영상 합성
 
 `calib_service.find_court`는 있는 모델 순서대로 씁니다: 코트 라인 세그멘테이션(`train/seg_best.ts`) → 코트 키포인트(`train/best.pt`) → 카메라 자세 격자 탐색.
 
-**새 경기를 명령 하나로** (`auto_match.py`): 영상 2개 → 두 카메라 자동 인식 → 오버레이 확인·승인 → 경기 전체 추적(두 카메라 동시) → 소리로 두 카메라 시간 차 → `out/<경기>/`의 `calib_cam<N>.json`, `H_cam<N>.json`, `sync.json`. 팀 파이프라인(`futsal.pipeline.trackview`)이 손대지 않고 읽습니다.
+**새 경기를 명령 하나로** (`auto_match.py`): 영상 2개 → 두 카메라 자동 인식 → 오버레이 확인·승인 → 경기 전체 추적(두 카메라 동시) → 소리로 두 카메라 시간 차 → `out/<경기>/`의 `calib_cam<N>.json`, `H_cam<N>.json`, `sync.json`. 팀 파이프라인(`futsal.pipeline.analyze`)이 손대지 않고 읽습니다.
 
 ```bash
 python auto_match.py cam1.mp4 cam2.mp4 --match 1120          # 오버레이를 보고 y로 승인
