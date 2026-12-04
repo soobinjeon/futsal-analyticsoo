@@ -33,7 +33,7 @@ futsal-analytics/
 │   ├── app/             분석 서버 (FastAPI): 영상 올리기·연결 → 보정 → 분석 → 결과. 명령줄과 같은 함수를 부름
 │   ├── app_server/      tracks.json 을 Playbook 앱 서버로 보내기
 │   ├── viewer/          2D 지도 뷰어 (재생, 꼬리, 선수 기록, 히트맵, 공)
-│   ├── label/           라벨 확인 도구: 묶음에 선수 이름 붙이기 (python -m service.label.names, docs/prelabel.md)
+│   ├── label/           라벨 확인 도구: 묶음에 선수 이름 붙이기 (names), 관절 표본 확인 (joints). docs/prelabel.md
 │   └── view.py          결과 하나를 뷰어로 열기 (python -m service.view)
 ├── configs/models.toml  모델 목록 (파일, 체크섬, 출처)
 ├── data/matches/        경기별 보정·시간 맞추기 (작은 JSON, git 으로 관리)
