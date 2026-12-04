@@ -208,7 +208,7 @@ def main(argv=None):
     print(f"   분석에 넣을 값: {{\"offset\": {res['offset']:.3f}, \"drift\": {res['drift']:.3e}}}")
     if "n_used" in res:
         if res["n_used"] < 5 or (res["stderr"] or 1) > 0.05:
-            print("주의: 일치하는 구간이 적거나 흩어져 있습니다. python -m futsal.syncview 로 장면을 보고 확인하세요.")
+            print("주의: 일치하는 구간이 적거나 흩어져 있습니다. python -m futsal.viz.syncview 로 장면을 보고 확인하세요.")
     elif min(c for c in (res["conf_start"], res["conf_end"]) if c is not None) < 6:
         print("주의: 신뢰도가 낮습니다 (6 미만). 손뼉 장면이나 시계 화면으로 직접 확인하세요.")
     print(f"녹화 시각(메타데이터, 삼성은 종료 시각): {res['creation_time']}")

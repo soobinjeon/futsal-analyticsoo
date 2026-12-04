@@ -7,10 +7,11 @@ import tempfile
 
 import numpy as np
 
-from ..court import Court
-from ..homography import calibrate
-from ..pipeline import detect, run
-from . import evaluate, layout, observe, scenario, video
+from futsal.geometry.court import Court
+from futsal.geometry.homography import calibrate
+from futsal.detect import person as detect
+from futsal.track import run
+from futsal.sim import evaluate, layout, observe, scenario, video
 
 
 def run_experiment(court: Court, seconds: float = 120, seed: int = 5, hfov: float = layout.HFOV_AVERAGE,

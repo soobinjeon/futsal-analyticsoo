@@ -1,17 +1,17 @@
-"""ball_tracking/ (차재혁) results on the players' map: futsal.pipeline.ball with HOGEUN's real 10/8 calibration."""
+"""futsal/ball/ (차재혁) results on the players' map: futsal.ball.pitch with HOGEUN's real 10/8 calibration."""
 import csv
 import os
 
 import numpy as np
 import pytest
 
-from futsal import nearfar
-from futsal.homography import calibration_at
-from futsal.pipeline.ball import ball_track, clock_shift, read_track
-from futsal.tracks import PlayerTrack, TrackSet
+from futsal.calib import nearfar
+from futsal.geometry.homography import calibration_at
+from futsal.ball.pitch import ball_track, clock_shift, read_track
+from futsal.analytics.tracks import PlayerTrack, TrackSet
 
-TEAM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "calibration", "out", "1008")
-CUT = {1: 145.3047, 2: 21.0476}                     # calibration/out/1008/sync.json: the originals' time of the copies' 0 s
+TEAM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "matches", "1008")
+CUT = {1: 145.3047, 2: 21.0476}                     # data/matches/1008/sync.json: the originals' time of the copies' 0 s
 
 
 def _csv(path, cal, cut, rows):

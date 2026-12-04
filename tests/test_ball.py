@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from futsal.ball import dataset, track
+from training.ball.v0 import dataset, track
 
 W, H = 1920, 1080
 

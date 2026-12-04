@@ -2,10 +2,10 @@
 import numpy as np
 import pytest
 
-from futsal.court import Court
-from futsal.homography import Calibration
-from futsal.pipeline import align
-from futsal.pipeline.boxes import CamBoxes, _index_by_k
+from futsal.geometry.court import Court
+from futsal.geometry.homography import Calibration
+from futsal.track import align
+from futsal.track.boxes import CamBoxes, _index_by_k
 
 RATE = 10.0
 COURT = Court()

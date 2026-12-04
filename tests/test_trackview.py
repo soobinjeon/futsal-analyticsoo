@@ -5,8 +5,10 @@ import os
 import cv2
 import numpy as np
 
-from futsal import Court, calibtool, trackview
-from futsal.pipeline import detect
+from futsal import Court
+from futsal.calib import calibtool
+from futsal.pipeline import trackview
+from futsal.detect import person as detect
 from futsal.sim import layout, scenario, video
 
 COURT = Court(40, 20)
@@ -63,7 +65,7 @@ def test_trackview_end_to_end(tmp_path):
     assert res["frames"] == 60
     assert 8 <= res["ids_over_half"] <= 12                      # 10 on the pitch
     from futsal.sim import evaluate
-    from futsal.tracks import PlayerTrack, TrackSet
+    from futsal.analytics.tracks import PlayerTrack, TrackSet
     truth = scenario.synthetic_match(COURT, seconds=12, fps=10, seed=7)
     window = TrackSet(40, 20, 10, [PlayerTrack(p.id, p.team, p.xy[20:80]) for p in truth.players])
     assert evaluate.id_scores(window, TrackSet.load(os.path.join(out_dir, "tracks.json")))["idf1"] > 0.6     # synthetic baseline 0.53-0.68 over full matches
@@ -79,7 +81,7 @@ def test_trackview_end_to_end(tmp_path):
 
 
 def test_find_events_flags_mid_pitch_breaks_only():
-    from futsal.tracks import PlayerTrack, TrackSet
+    from futsal.analytics.tracks import PlayerTrack, TrackSet
     n = 100
     a = np.full((n, 2), np.nan); a[:60] = [20, 10]                 # lost in the centre at frame 59
     b = np.full((n, 2), np.nan); b[30:] = [0.5, 10]                # appears on the goal line: a real entry

@@ -1,6 +1,6 @@
-"""HOGEUN's calibration (calibration/out/<match>, calibration/court_map.py) as the pipeline's calibration: futsal.nearfar.
+"""HOGEUN's calibration (data/matches/<match>, src/futsal/calib/court_map.py) as the pipeline's calibration: futsal.nearfar.
 
-calibration/ is only read: court_map.py is loaded with bytecode off and its top-level modules are dropped afterwards
+futsal/calib/ is only read: court_map.py is loaded with bytecode off and its top-level modules are dropped afterwards
 (tested below). The cross-checks against our tapped calibration need the local calib/ folder and are skipped without
 it."""
 import importlib
@@ -12,19 +12,19 @@ import types
 import numpy as np
 import pytest
 
-from futsal import nearfar
-from futsal.court import Court
-from futsal.homography import Calibration, calibration_at, image_to_pitch, metres_per_pixel, timeline_from_json
-from futsal.nearfar import NearFarCalibration, knock_timeline, load_team, team_file, team_timeline, timeline_json
-from futsal.pipeline import identity
-from futsal.pipeline.boxes import build_cam_boxes
-from futsal.pipeline.detect import Detection
+from futsal.calib import nearfar
+from futsal.geometry.court import Court
+from futsal.geometry.homography import Calibration, calibration_at, image_to_pitch, metres_per_pixel, timeline_from_json
+from futsal.calib.nearfar import NearFarCalibration, knock_timeline, load_team, team_file, team_timeline, timeline_json
+from futsal.track import identity
+from futsal.track.boxes import build_cam_boxes
+from futsal.detect.person import Detection
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEAM_DIR = os.path.join(ROOT, "calibration")
-TEAM = os.path.join(TEAM_DIR, "out", "1008")
-TEAM_1103 = os.path.join(TEAM_DIR, "out", "1103")
-CUT_1008 = {1: 145.3047, 2: 21.0476}            # calibration/out/1008/sync.json: the originals' time of the copies' 0 s
+MATCHES = os.path.join(ROOT, "data", "matches")
+TEAM = os.path.join(MATCHES, "1008")
+TEAM_1103 = os.path.join(MATCHES, "1103")
+CUT_1008 = {1: 145.3047, 2: 21.0476}            # data/matches/1008/sync.json: the originals' time of the copies' 0 s
 CALIB = os.path.join(ROOT, "calib")
 COURT = Court()
 FILES = [(n, kind) for n in (1, 2) for kind in ("", "_refined")]
@@ -60,20 +60,12 @@ def listing(folder):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Loading calibration/ code
+# futsal.calib.court_map
 # ---------------------------------------------------------------------------------------------------------------
 
-def test_loading_court_map_writes_nothing_and_leaves_no_modules(monkeypatch):
-    before = listing(TEAM_DIR)
-    stand_in = types.ModuleType("court")                      # someone else's top-level `court` must survive
-    monkeypatch.setitem(sys.modules, "court", stand_in)
-    path, bytecode = list(sys.path), sys.dont_write_bytecode
-    mod = nearfar.load_court_map()
-    assert sys.modules["court"] is stand_in
-    assert not {"court_map", "calib_core", "calibrate"} & set(sys.modules)
-    assert sys.path == path and sys.dont_write_bytecode == bytecode
-    assert listing(TEAM_DIR) == before and not os.path.exists(os.path.join(TEAM_DIR, "__pycache__"))
-    # the functions still work through their own globals (HOGEUN's calib_core.HALF_SIGN, court constants)
+def test_court_map_is_the_package_module():
+    mod = nearfar.court_map()
+    assert mod.__name__ == "futsal.calib.court_map"
     assert mod.HALF_SIGN == {"east": 1, "west": -1}
     xy = mod.pixel_to_court(mod.load_anchor(1, TEAM), [[960.0, 700.0]])
     assert xy.shape == (1, 2) and np.all(np.isfinite(xy))
@@ -82,7 +74,7 @@ def test_loading_court_map_writes_nothing_and_leaves_no_modules(monkeypatch):
 
 
 def test_load_team_reads_what_court_map_load_anchor_reads():
-    cm = nearfar.load_court_map()
+    cm = nearfar.court_map()
     for n in (1, 2):
         assert team_file(n, TEAM) == os.path.join(TEAM, f"H_cam{n}_refined.json")     # refined first, as court_map
         cal = load_team(n, TEAM)
@@ -99,10 +91,10 @@ def test_load_team_reads_what_court_map_load_anchor_reads():
 @pytest.mark.parametrize("n,kind", FILES)
 def test_equals_court_map_plus_translation(n, kind):
     """to_pitch is HOGEUN's pixel_to_court (loaded separately here) + (20, 10), and its near / far rule is the one in
-    calibration/court_map.py: H_near decides, H_far maps the pixels it puts beyond the halfway line."""
+    src/futsal/calib/court_map.py: H_near decides, H_far maps the pixels it puts beyond the halfway line."""
     d = team_json(n, kind)
     cal = NearFarCalibration.from_team(d)
-    cm = nearfar.load_court_map()
+    cm = nearfar.court_map()
     rng = np.random.default_rng(n)
     px = rng.uniform([0, 0], [1920, 1080], (20000, 2)).astype(np.float32).astype(float)
     ours = cal.to_pitch(px)
@@ -115,7 +107,7 @@ def test_equals_court_map_plus_translation(n, kind):
     assert np.abs(ours[keep & far] - image_to_pitch(cal.H_far, px[keep & far])).max() < 1e-3
 
 
-# HOGEUN's 5 clicks (calibration/calibrate.py LANDMARKS; a west-facing camera sees them turned by 180 degrees) and our
+# HOGEUN's 5 clicks (src/futsal/calib/calibrate.py LANDMARKS; a west-facing camera sees them turned by 180 degrees) and our
 # keypoints of the same marks. Click 3 is any point on the right sideline: only its y is known.
 CLICKED = {"east": ["halfway_top", "circle_bottom", "halfway_bottom", 0.0, "second_penalty_left"],
            "west": ["halfway_bottom", "circle_top", "halfway_top", COURT.width, "second_penalty_right"]}
@@ -261,7 +253,7 @@ def test_trackview_takes_hogeuns_whole_match_file_for_his_videos(tmp_path, capsy
     gets HOGEUN's whole-match file on its own clock, without knocks (he followed the camera). A folder with only a
     single-frame file keeps the knocks relative to its frame (t_sec): other knocks when it was clicked on another
     frame. An unknown video gets the single-frame 10/8 calibration as it is, with notices."""
-    from futsal import trackview
+    from futsal.pipeline import trackview
     video = r"C:\videos\20261008_170919.mp4"
     tl = trackview.load_team_calibration(1, video)
     assert sources(tl) == sources(team_timeline(1, TEAM, CUT_1008[1]))
@@ -301,7 +293,7 @@ def test_trackview_takes_hogeuns_whole_match_file_for_his_videos(tmp_path, capsy
 def test_trackview_refuses_videos_in_the_wrong_order_or_with_missing_offsets(tmp_path):
     """cam2's 10/8 video in cam1's place would get cam1's calibration with cam2's knocks; an --offset or --drift
     list shorter than --video would leave a camera at 0 s without a word. Both stop before anything runs."""
-    from futsal import trackview
+    from futsal.pipeline import trackview
     with pytest.raises(ValueError, match="cam2"):
         trackview.load_team_calibration(1, r"C:\videos\20261008_171122.mp4")
     with pytest.raises(ValueError, match="1103 경기 cam1"):
@@ -341,14 +333,14 @@ def test_renamed_copy_of_a_test_video_is_found_by_frame_count(tmp_path, monkeypa
 
 def test_summary_names_the_calibration_actually_used():
     """trackview's summary.json record: HOGEUN's file, its frame and knocks, or a tapped calib.json after switching back."""
-    from futsal import trackview
+    from futsal.pipeline import trackview
     rec = trackview.calibration_record(1, trackview.load_team_calibration(1, r"C:\videos\20261008_170919.mp4"), TEAM)
-    assert rec["file"] == "calibration/out/1008/calib_cam1.json" and rec["t_sec"] == 60.0
+    assert rec["file"] == "data/matches/1008/calib_cam1.json" and rec["t_sec"] == 60.0
     assert rec["video"] == "20261008_170919_sync.mp4"                 # HOGEUN's clock; ours is the original's
     assert [(r["from_s"], r["source"], r["resolved"]) for r in rec["timeline"][:2]] == \
         [(0.0, "before", False), (round(CUT_1008[1], 3), "tracked", True)]
     rec = trackview.calibration_record(1, load_team(1, TEAM), TEAM)
-    assert rec == {"file": "calibration/out/1008/H_cam1_refined.json", "video": "20261008_170919_sync.mp4", "t_sec": 60.0,
+    assert rec == {"file": "data/matches/1008/H_cam1_refined.json", "video": "20261008_170919_sync.mp4", "t_sec": 60.0,
                    "timeline": [{"from_s": 0.0, "shift_px": [0.0, 0.0]}]}
     tapped = knock_timeline(Calibration(np.eye(3), 1.0), [(0.0, (41.0, 19.0)), (159.9, (0.0, 0.0))])
     rec = trackview.calibration_record(1, tapped, TEAM, os.path.join(ROOT, "calib", "cam1", "calib.json"))
@@ -367,7 +359,7 @@ def test_nan_pixel_maps_to_nan():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# HOGEUN's whole-match calibration (calibration/out/<match>/calib_cam<N>.json)
+# HOGEUN's whole-match calibration (data/matches/<match>/calib_cam<N>.json)
 # ---------------------------------------------------------------------------------------------------------------
 
 def test_find_video_by_name_and_frame_count(tmp_path, monkeypatch):
@@ -409,8 +401,8 @@ def test_team_timeline_is_court_map_on_the_video_clock(match, n, shift):
     time minus the cut, plus (20, 10): NaN at the same times (before his first stretch, unresolved, after the last),
     the stretch's own homographies, and his drift held per sample gap (exact in the middle of each gap, under 0.8 px
     off anywhere)."""
-    out_dir = os.path.join(TEAM_DIR, "out", match)
-    cm = nearfar.load_court_map()
+    out_dir = os.path.join(MATCHES, match)
+    cm = nearfar.court_map()
     cal = cm.load(n, out_dir)
     tl = team_timeline(n, out_dir, shift)
     assert tl[0][0] == 0.0 and [t for t, _ in tl] == sorted(t for t, _ in tl)
@@ -458,7 +450,7 @@ def test_team_timeline_boxes_get_no_position_where_hogeun_found_no_court():
 def test_new_match_whole_match_file_is_used_for_the_video_it_was_made_on(tmp_path, capsys):
     """A new match has no sync.json yet: --team-calib <its folder> still gets HOGEUN's whole-match file when the video
     is the very file he tracked (its own clock); another file gets a notice and the single-frame calibration."""
-    from futsal import trackview
+    from futsal.pipeline import trackview
     for name in ("calib_cam1.json", "H_cam1_refined.json"):
         with open(os.path.join(TEAM_1103, name), encoding="utf-8") as f:
             d = json.load(f)
@@ -474,7 +466,7 @@ def test_new_match_whole_match_file_is_used_for_the_video_it_was_made_on(tmp_pat
 def test_full_match_record_lists_every_hogeun_segment(monkeypatch):
     """summary.json's calibration note keeps each of HOGEUN's segments, also two of the same kind in a row: cam2's
     46:13 knock starts a new tracked segment (2752.656 s of the copy = 2773.704 s of the original)."""
-    monkeypatch.syspath_prepend(os.path.join(ROOT, "experiments"))
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "research"))
     full_match = importlib.import_module("full_match")
     rec = full_match.calib_record("cam2", full_match.timeline("cam2"))
     assert any(s == "tracked" and abs(t - 2773.704) < 0.01 for t, s in rec["stretches"])
@@ -484,10 +476,10 @@ def test_full_match_record_lists_every_hogeun_segment(monkeypatch):
 @pytest.mark.skipif(not os.path.exists(os.path.join(CALIB, "cam1", "calib_timeline.json")),
                     reason="needs the local calib/ taps")
 def test_full_match_timelines_agree_with_our_calibration(monkeypatch):
-    """experiments/full_match.py now runs on HOGEUN's calibration; with its 10/8 knocks it agrees in metres with our
+    """research/full_match.py now runs on HOGEUN's calibration; with its 10/8 knocks it agrees in metres with our
     tapped timeline (calib/<cam>/calib_timeline.json, only read) where both are settled: cam1 after its 2:40 knock,
     cam2 on both sides of 46:13. A wrong knock sign or a flipped axis is metres off."""
-    monkeypatch.syspath_prepend(os.path.join(ROOT, "experiments"))
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "research"))
     full_match = importlib.import_module("full_match")
     for cam, times in (("cam1", (600.0, 3000.0)), ("cam2", (600.0, 3000.0))):
         with open(os.path.join(CALIB, cam, "calib_timeline.json"), encoding="utf-8") as f:

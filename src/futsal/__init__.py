@@ -5,6 +5,6 @@ Coordinate convention used everywhere (metres):
     Goals are centred on x = 0 and x = length. The bench / substitution zones are on y = 0.
 """
 
-from .court import Court
+from futsal.geometry.court import Court
 
 __all__ = ["Court"]

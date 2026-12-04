@@ -16,8 +16,8 @@ import json
 
 import numpy as np
 
-from ..court import Court
-from . import coverage, layout, observe, scenario
+from futsal.geometry.court import Court
+from futsal.sim import coverage, layout, observe, scenario
 
 
 def main(argv=None):
@@ -33,11 +33,11 @@ def main(argv=None):
     court = Court.parse(a.court)
 
     if a.command == "figures":
-        from .figures import all_figures
+        from futsal.sim.figures import all_figures
         all_figures(court, a.twist, a.out)
         print(f"wrote {a.out}/court_spec.png, coverage.png, demo.png")
     elif a.command == "fov":
-        from .fov_figures import all_fov_figures
+        from futsal.sim.fov_figures import all_fov_figures
         all_fov_figures(court, a.out, a.twist)
         print(f"wrote {a.out}/fov_phones.png, fov_reach.png, fov_lens_compare.png")
     elif a.command == "coverage":
@@ -58,7 +58,7 @@ def main(argv=None):
         print(f"per-frame position error: median {np.median(e):.2f} m, mean {e.mean():.2f} m, p95 {np.percentile(e, 95):.2f} m")
         print("calibration rms px:", {k: round(c.rms_px, 2) for k, c in cals.items()})
     elif a.command == "idtest":
-        from .idtest import run_experiment
+        from futsal.sim.idtest import run_experiment
         res = run_experiment(court, a.seconds, a.seed)
         for mode, s in res.items():
             print(f"{mode:10s} IDF1 {s['idf1']:.3f}  ID switches {s['id_switches']:3d} ({s['id_switches'] / s['minutes']:.1f}/min)  "

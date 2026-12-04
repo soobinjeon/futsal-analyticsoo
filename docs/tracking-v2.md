@@ -1,6 +1,6 @@
 # 추적 v2: 방법, 결과, 알게 된 것
 
-10/8 테스트 경기(두 폰, 53분 겹침)로 만든 선수 추적·ID 방식입니다. 코드는 `src/futsal/pipeline/`, 실험 코드는 `experiments/`에 있습니다.
+10/8 테스트 경기(두 폰, 53분 겹침)로 만든 선수 추적·ID 방식입니다. 코드는 `src/futsal/pipeline/`, 실험 코드는 `research/`에 있습니다.
 
 **한 줄 요약:** 카메라마다 **확실한 짧은 조각**만 만들고, 두 카메라의 같은 선수 조각을 짝지은 뒤, **팀당 5+1 자리**에 배정합니다. 기성 추적기 6종이 6분 구간에서 ID를 124~657개로 쪼갠 데 비해, v2는 12개(실제 10명 + 교체·골키퍼)로 줄였습니다. 53분 경기 전체에서는 ID 32개 중 5명이 경기의 80% 이상 같은 ID로 이어집니다 (YOLO11 박스로는 ID 25개, 6명).
 
@@ -44,7 +44,7 @@ ByteTrack, OC-SORT, BoT-SORT, DeepOCSORT, BoostTrack, HybridSort를 카메라별
 
 \* 예전 방식은 ID가 잘게 쪼개져(49개 중 34개가 30초 미만) 긴 ID만 보는 판정에서 점수가 좋게 나옵니다.
 
-판정은 YOLO11x 박스로 했습니다. 판정 그림·결과는 `experiments/audit/`에 있습니다(저장소에는 올리지 않음).
+판정은 YOLO11x 박스로 했습니다. 판정 그림·결과는 `research/audit/`에 있습니다(저장소에는 올리지 않음).
 
 25~31분은 쉬는 시간이 섞인 구간입니다. 조끼를 주고받고, 앉아 있고, 걸어 나갑니다. 5+1 자리 방식은 이때 코트 위의 누구든 자리에 끼워 넣다가 ID를 바꿉니다.
 
@@ -58,11 +58,11 @@ ByteTrack, OC-SORT, BoT-SORT, DeepOCSORT, BoostTrack, HybridSort를 카메라별
 | 한가운데서 ID가 생기거나 끊긴 순간 | 33번 (분당 0.62) | 79번 (분당 1.49) | 18번 (분당 0.34) |
 | 두 카메라 위치 차이 (정합 전 → 후) | 0.65 → 0.21m | 0.65 → 0.21m | 0.75 → 0.21m |
 
-v2와 v2gta는 YOLO26x 박스입니다. 영상: `experiments/full_match26/trackview_h264.mp4` (위 두 카메라 + 아래 2D 지도).
+v2와 v2gta는 YOLO26x 박스입니다. 영상: `research/full_match26/trackview_h264.mp4` (위 두 카메라 + 아래 2D 지도).
 
 ![53분 동안 ID가 이어진 구간: 왼쪽 v2, 오른쪽 v2gta](img/id_timeline.png)
 
-한 줄이 ID 하나(처음 나온 순서), 막대가 그 ID가 보인 구간입니다. 26분 전후로 모든 막대가 비는 곳이 쉬는 시간입니다. 그림 다시 만들기: `python experiments/plot_id_timeline.py experiments/full_match26 experiments/full_match26_gta --out docs/img/id_timeline.png`
+한 줄이 ID 하나(처음 나온 순서), 막대가 그 ID가 보인 구간입니다. 26분 전후로 모든 막대가 비는 곳이 쉬는 시간입니다. 그림 다시 만들기: `python research/plot_id_timeline.py research/full_match26 research/full_match26_gta --out docs/img/id_timeline.png`
 
 **기본값을 v2로 둔 이유:** 우리 결과물은 선수별 경기 전체 기록(이동거리·속도·히트맵)입니다. v2gta는 짧은 구간에서 ID가 덜 바뀌지만, 경기 전체에서는 한 선수가 여러 ID로 나뉩니다. 짧은 구간을 확인할 때는 `--ids v2gta`가 낫습니다.
 
@@ -83,7 +83,7 @@ v2와 v2gta는 YOLO26x 박스입니다. 영상: `experiments/full_match26/trackv
    - 6분 구간: 프레임당 선수 수 8.2명 대 8.3명, 두 카메라 짝은 26x가 3% 더 많습니다. v2 결과는 둘 다 ID 12개입니다(상위 10명 차지율 0.959 대 0.966).
    - 53분 전체: ID 25개 대 32개, 한가운데서 ID가 생기거나 끊긴 순간 18번 대 33번입니다.
    - YOLO26은 NMS 없이 박스를 바로 내는 구조라 겹친 박스가 조금 더 많습니다(cam2에서 IoU 0.6 이상 8.4% 대 11.4%). 하지만 NMS를 다시 걸어도(0.7, 0.6) 나아지지 않았습니다. 신뢰도 하한을 0.2로 올리면 조금 나아집니다(ID 29개, 24번).
-   - 추적 설정을 YOLO11 박스로 맞췄기 때문일 수 있습니다. 폰 모델과 맞추려고 YOLO26을 쓰고, 설정을 YOLO26에 다시 맞추는 것은 다음 과제입니다 (`experiments/filter_cache.py`).
+   - 추적 설정을 YOLO11 박스로 맞췄기 때문일 수 있습니다. 폰 모델과 맞추려고 YOLO26을 쓰고, 설정을 YOLO26에 다시 맞추는 것은 다음 과제입니다 (`research/filter_cache.py`).
 5. **외형 특징을 이 경기로 다시 학습해도 소용없었습니다.** 학습한 구간에서만 좋아지고 다른 구간에서는 나빠졌습니다. 지금 막히는 곳은 외형 구분이 아니라 위치 흔들림(먼 쪽, 한 카메라만 본 선수)과 쉬는 시간 같은 비정형 구간입니다.
 6. **아직 못 고친 것**
    - 카메라 움직임 자동 감지(`camshift`)가 실제 영상에서 선수가 가까이 지나갈 때도 "움직였다"고 오탐합니다. 그래서 10/8은 손으로 확인한 두 시점(cam1 2:40, cam2 46:13)만 썼습니다. 11/11부터는 HOGEUN의 경기 전체 시간별 보정이 카메라 움직임을 따라가므로 10/8·11/3에는 이 값이 필요 없고, 그 보정 파일이 없을 때만 씁니다.
@@ -94,20 +94,20 @@ v2와 v2gta는 YOLO26x 박스입니다. 영상: `experiments/full_match26/trackv
 짧은 구간 확인 영상 (검출부터, [tracking-check.md](tracking-check.md)):
 
 ```powershell
-python -m futsal.trackview --video cam1.mp4 cam2.mp4 `
+python -m futsal.pipeline.trackview --video cam1.mp4 cam2.mp4 `
     --offset 0 124.27 --start 600 --duration 180 --out trackview          # --ids v2gta 로 바꿔 볼 수 있음
 ```
 
-지금 이 명령은 검출에 `detection/`(YOLO26x + ByteTrack, conf 0.3), 좌표에 `calibration/`을 씁니다. 이 문서의 숫자는 우리 검출(conf 0.1)과 우리 탭 보정으로 잰 값입니다 ([README 한 번에 돌리기](../README.md#한-번에-돌리기)).
+지금 이 명령은 검출에 `detection/`(YOLO26x + ByteTrack, conf 0.3), 좌표에 `futsal/calib/`을 씁니다. 이 문서의 숫자는 우리 검출(conf 0.1)과 우리 탭 보정으로 잰 값입니다 ([README 한 번에 돌리기](../README.md#한-번에-돌리기)).
 
 경기 전체 (검출 캐시에서, GPU로 캐시를 먼저 만듦):
 
 ```powershell
-python experiments/build_cache.py --start 125 --duration 3185 --out experiments/cache_full26     # YOLO26x + ReID, 약 2시간
-python experiments/full_match.py --render                                                         # 추적 약 5~8분 + 영상 약 45분 (좌표: calibration/)
+python research/build_cache.py --start 125 --duration 3185 --out research/cache_full26     # YOLO26x + ReID, 약 2시간
+python research/full_match.py --render                                                         # 추적 약 5~8분 + 영상 약 45분 (좌표: futsal/calib/)
 ```
 
-실험 비교(라벨 없는 지표): `python experiments/harness.py src_v2 src_pipeline`, `python experiments/metrics2.py ...`. 연구 기록은 `experiments/research_plan.md`와 `experiments/*_report.json`에 있습니다.
+실험 비교(라벨 없는 지표): `python research/harness.py src_v2 src_pipeline`, `python research/metrics2.py ...`. 연구 기록은 `research/research_plan.md`와 `research/*_report.json`에 있습니다.
 
 ## 5. 다음 할 일
 

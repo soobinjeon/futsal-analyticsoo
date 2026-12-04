@@ -12,10 +12,10 @@ try:
 except ImportError:  # pragma: no cover
     pass
 
-from ..camera import Camera, yaw_towards
-from ..court import Court
-from .figures import RUNOFF, coverage_figure, draw_pitch
-from .layout import CAMERA_OFFSET, HFOV_AVERAGE, HFOV_NARROW, HFOV_WIDE, TRIPOD_HEIGHT, diagonal
+from futsal.geometry.camera import Camera, yaw_towards
+from futsal.geometry.court import Court
+from futsal.sim.figures import RUNOFF, coverage_figure, draw_pitch
+from futsal.sim.layout import CAMERA_OFFSET, HFOV_AVERAGE, HFOV_NARROW, HFOV_WIDE, TRIPOD_HEIGHT, diagonal
 
 # 35mm 환산 초점거리 (자료: docs/simulation.md). 동영상 16:9 가로 화각 = 2·atan(17.31 / f)
 # (4:3 센서의 가로폭을 그대로 쓰는 16:9 녹화 기준, 손떨림 보정으로 잘리는 부분 제외)

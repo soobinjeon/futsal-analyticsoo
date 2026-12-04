@@ -2,10 +2,10 @@
 alone predicts a swap. Different shorts colours must keep the identities."""
 import numpy as np
 
-from futsal.fusion import Fused, Observation
-from futsal.pipeline import pitch_tracker
+from futsal.track.fusion import Fused, Observation
+from futsal.track import pitch_tracker
 from futsal.sim import evaluate
-from futsal.tracks import PlayerTrack, TrackSet
+from futsal.analytics.tracks import PlayerTrack, TrackSet
 
 FPS = 10
 

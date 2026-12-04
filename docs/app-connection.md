@@ -4,9 +4,9 @@
 약속을 바꿀 때는 두 저장소 담당이 함께 정하고 이 문서를 같이 고칩니다.
 
 ```
-[앱] 녹화 ──① 영상 파일──▶ [이 저장소] calibration/auto_match.py → python -m futsal.trackview → tracks.json
+[앱] 녹화 ──① 영상 파일──▶ [이 저장소] src/futsal/calib/auto_match.py → python -m futsal.pipeline.trackview → tracks.json
                                                                                      │
-[앱 결과 화면] ◀── GET /summary ── [앱 서버] ◀──② 위치 기록 (tools/app_server)────────┘
+[앱 결과 화면] ◀── GET /summary ── [앱 서버] ◀──② 위치 기록 (service/app_server)────────┘
 ```
 
 ## ① 녹화 영상 (앱 → 분석)
@@ -19,7 +19,7 @@
 | 소리 | AAC 48 kHz 모노 128 kbps | 두 카메라 시간 맞추기(소리)에 씀. 설정이 없으면 안드로이드 기본값(저음질) |
 | 방향 | 폰을 **가로로** 세움 (회전 0°) | 세로로 찍으면 영상에 90° 회전 표시가 붙음 |
 | 파일 길이 | 하프마다 따로, 한 파일 35분 이하 | 안드로이드 녹화기는 파일이 약 4 GB가 되면 멈춤 (16 Mbps면 약 35분) |
-| 파일 이름 | `Playbook_<경기번호>_<A\|B>_<숫자>.mp4` (A = cam1, B = cam2) | 파이프라인은 `calibration/out/<경기>/sync.json`에 적힌 이름으로 영상을 찾음. auto_match가 이 이름을 그대로 적음 |
+| 파일 이름 | `Playbook_<경기번호>_<A\|B>_<숫자>.mp4` (A = cam1, B = cam2) | 파이프라인은 `data/matches/<경기>/sync.json`에 적힌 이름으로 영상을 찾음. auto_match가 이 이름을 그대로 적음 |
 | 옮기는 법 | 폰 갤러리(`Movies/Playbook`)에서 USB나 외장 SSD로 복사 | 메신저로 보내면 다시 압축되어 이름·크기가 바뀌고 캐시를 못 알아봄 |
 
 앱 쪽 녹화 설정 변경(1280×720 → 1920×1080, 비트레이트, 소리)은 앱 저장소의 별도 PR로 넣습니다.
@@ -30,16 +30,16 @@
 cd calibration
 python auto_match.py ..\videos\Playbook_<경기>_A_<..>.mp4 ..\videos\Playbook_<경기>_B_<..>.mp4 --match <경기> --yes
 cd ..
-python -m futsal.trackview --video videos\Playbook_<경기>_A_<..>.mp4 videos\Playbook_<경기>_B_<..>.mp4 --start <초> --duration <초> --out runs\<경기>
+python -m futsal.pipeline.trackview --video videos\Playbook_<경기>_A_<..>.mp4 videos\Playbook_<경기>_B_<..>.mp4 --start <초> --duration <초> --out runs\<경기>
 ```
 
-- auto_match에는 `calibration/train/seg_best.ts`(저장소에 없음)와 torch가 필요합니다. torch가 없으면 경고 한 줄만 남기고 약한 방법으로 넘어갑니다.
-- 1분 시험 출력에 `calibration/out/<경기>/sync.json 에서 읽음`과 `시간별 보정 calibration/out/<경기>/calib_cam1.json`이 나와야 합니다. `시간 차를 모르는 영상이라 0으로 둡니다`나 `calibration/out/1008`이 나오면 멈추고 보정 폴더를 확인합니다.
-- `calibration/out/<경기>/`에는 auto_match 확인용 오버레이 사진(사람이 보임)이 생깁니다. 저장소에 올리기 전에 빼 주세요.
+- auto_match에는 `training/court/seg_best.ts`(저장소에 없음)와 torch가 필요합니다. torch가 없으면 경고 한 줄만 남기고 약한 방법으로 넘어갑니다.
+- 1분 시험 출력에 `data/matches/<경기>/sync.json 에서 읽음`과 `시간별 보정 data/matches/<경기>/calib_cam1.json`이 나와야 합니다. `시간 차를 모르는 영상이라 0으로 둡니다`나 `data/matches/1008`이 나오면 멈추고 보정 폴더를 확인합니다.
+- `data/matches/<경기>/`에는 auto_match 확인용 오버레이 사진(사람이 보임)이 생깁니다. 저장소에 올리기 전에 빼 주세요.
 
 ## ② 위치 기록 (분석 → 앱 서버)
 
-- 입력: `tracks.json` (형식은 `src/futsal/tracks.py`): `fps`, `start`, `players[{id, team, x[], y[], stats}]`, 미터 좌표, 안 보인 프레임은 `null`, 코트 40×20 (원점 `corner_bl`, y 위쪽).
+- 입력: `tracks.json` (형식은 `src/futsal/analytics/tracks.py`): `fps`, `start`, `players[{id, team, x[], y[], stats}]`, 미터 좌표, 안 보인 프레임은 `null`, 코트 40×20 (원점 `corner_bl`, y 위쪽).
 - 서버 API (앱 저장소 `backend/app/api/routes.py`):
   - `POST /api/v1/auth/login` `{username, password}` → `access_token` (Bearer)
   - `POST /api/v1/matches/{id}/positions` `{"positions": [{camera_id, player_id, timestamp_ms, x_m, y_m, confidence}]}`
@@ -47,7 +47,7 @@ python -m futsal.trackview --video videos\Playbook_<경기>_A_<..>.mp4 videos\Pl
     - 한 점이라도 어기면 묶음 전체가 422로 거절됨. 한 번에 1~20,000개, 본문 8 MB 이하
     - **지우는 API 없음**
   - `GET /api/v1/matches/{id}/summary`: 선수별 이동 거리 = 같은 선수의 점을 시간순으로 이은 직선 거리의 합(다듬지 않음)
-- 변환 규칙(`tools/app_server/tracks_to_positions.py`): 초당 5개로 줄여 보냄, `null`과 코트 밖 점은 뺌, 매핑 안 된 트랙은 뺌.
+- 변환 규칙(`service/app_server/tracks_to_positions.py`): 초당 5개로 줄여 보냄, `null`과 코트 밖 점은 뺌, 매핑 안 된 트랙은 뺌.
 - 매핑표 `track_id,player_id`: 같은 실행의 `trackview.mp4`로 만듭니다.
 - 앱에 뜨는 거리는 파이프라인 `stats.distance_m`(칼만+RTS로 다듬은 값)보다 2~3 % 깁니다(서버가 다듬지 않은 점을 더하기 때문). `--dry-run`이 두 값을 나란히 보여 줍니다.
 

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..court import Court
-from ..tracks import PlayerTrack, TrackSet
+from futsal.geometry.court import Court
+from futsal.analytics.tracks import PlayerTrack, TrackSet
 
 KOREAN_NAMES = ["김민준", "이서준", "박도윤", "최예준", "정시우", "강하준", "조주원", "윤지호", "장지후", "임준서"]
 

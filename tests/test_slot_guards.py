@@ -9,11 +9,11 @@ import pytest
 
 pytest.importorskip("scipy")
 
-from futsal.court import Court
-from futsal.pipeline import link_closed as lc
-from futsal.pipeline import slot_guards as sg
-from futsal.pipeline.boxes import TrackPoint, build_cam_boxes
-from futsal.pipeline.detect import Detection
+from futsal.geometry.court import Court
+from futsal.track import link_closed as lc
+from futsal.track import slot_guards as sg
+from futsal.track.boxes import TrackPoint, build_cam_boxes
+from futsal.detect.person import Detection
 from test_link_closed import CAL, box_of
 
 COURT = Court()

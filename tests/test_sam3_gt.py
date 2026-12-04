@@ -1,13 +1,7 @@
 """SAM 3 duplicate clean-up: real duplicates go, players who only cross stay."""
-import importlib.util
-import os
-
 import numpy as np
 
-_p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "experiments", "sam3_gt.py")
-_s = importlib.util.spec_from_file_location("sam3_gt", _p)
-sam3_gt = importlib.util.module_from_spec(_s)
-_s.loader.exec_module(sam3_gt)
+from training.eval import sam3_gt
 
 
 def rows(tid, frames, x, cls=1, y=100.0):

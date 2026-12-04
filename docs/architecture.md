@@ -71,7 +71,7 @@ flowchart TB
 | 검출 | 녹화 파일을 프레임 단위로 읽어 선수 검출 → 발 위치 픽셀 저장 | Ultralytics YOLO Flutter 공식 플러그인 (iOS CoreML / Android TFLite, 스냅드래곤 NPU 선택) |
 | 보정 | 정지 화면 위에 기준점 탭 → 호모그래피 | 아래 "분석 코어" |
 | 분석 코어 | 좌표 변환, 병합, 추적, 스무딩, 지표 | `src/futsal/`의 Python 코드를 Dart로 옮김 (약 500줄) |
-| 결과 | 2D 지도 재생, 히트맵, 선수 기록, 이미지 내보내기 | `web/viewer/`를 웹뷰로 넣거나 Flutter로 다시 그림 |
+| 결과 | 2D 지도 재생, 히트맵, 선수 기록, 이미지 내보내기 | `service/viewer/`를 웹뷰로 넣거나 Flutter로 다시 그림 |
 
 ## 폰 사이에 주고받는 데이터
 
@@ -82,7 +82,7 @@ flowchart TB
 | `cam1.calib.json`, `cam2.calib.json` | 탭한 기준점, 호모그래피 행렬, 재투영 오차 | 1KB |
 | `tracks.json` | 최종 결과: 선수별 10Hz 좌표 + 기록 | 수 MB |
 
-형식은 지금 Python 코드와 같습니다(`src/futsal/pipeline/detect.py`, `src/futsal/homography.py`, `src/futsal/tracks.py`). 그래서 **폰에서 만든 파일을 PC의 Python 코드로 그대로 검증**할 수 있습니다.
+형식은 지금 Python 코드와 같습니다(`src/futsal/detect/person.py`, `src/futsal/geometry/homography.py`, `src/futsal/analytics/tracks.py`). 그래서 **폰에서 만든 파일을 PC의 Python 코드로 그대로 검증**할 수 있습니다.
 
 ### `tracks.json`
 
@@ -114,7 +114,7 @@ flowchart TB
 | `src/futsal/sim/` | 배치·화각 시뮬레이션, 합성 경기·영상 (앱 테스트 데이터로도 사용) |
 | `src/futsal/pipeline/` | PC에서 실제 영상을 처리해서 **정답 결과** 만들기. 앱 결과와 비교하는 데 씀 |
 | `server/` | **개발용 PC 도구** (운영 서버 아님). 팀원이 PC에서 영상 올려 분석·확인할 때 사용 |
-| `web/viewer/` | 2D 지도 뷰어. 앱 웹뷰에 넣거나 공유 링크용으로 사용 |
+| `service/viewer/` | 2D 지도 뷰어. 앱 웹뷰에 넣거나 공유 링크용으로 사용 |
 
 ## 서버 대비 감수할 점
 

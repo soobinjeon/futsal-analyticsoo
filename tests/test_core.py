@@ -2,12 +2,12 @@ import numpy as np
 import pytest
 
 from futsal import Court
-from futsal.camera import Camera, yaw_towards
-from futsal.fusion import Observation, fuse_frame
-from futsal.homography import calibrate
-from futsal import metrics
+from futsal.geometry.camera import Camera, yaw_towards
+from futsal.track.fusion import Observation, fuse_frame
+from futsal.geometry.homography import calibrate
+from futsal.analytics import metrics
 from futsal.sync import estimate_offset
-from futsal.tracks import PlayerTrack, TrackSet
+from futsal.analytics.tracks import PlayerTrack, TrackSet
 
 COURT = Court(40, 20)
 
@@ -141,7 +141,7 @@ def test_align_recovers_offset_and_clock_drift():
 
 
 def test_drift_is_applied_when_bucketing_frames():
-    from futsal.pipeline.run import clock
+    from futsal.track.run import clock
     assert clock(1.5) == (1.5, 0.0)
     assert clock({"offset": 1.5, "drift": 1e-4}) == (1.5, 1e-4)
 
@@ -162,7 +162,7 @@ def test_align_with_start_hint_when_phones_started_minutes_apart():
 
 def test_detection_rate_is_per_second_whatever_the_frame_rate(tmp_path):
     import cv2
-    from futsal.pipeline.detect import detect_video
+    from futsal.detect.person import detect_video
     counts = {}
     for fps in (30, 60):
         path = str(tmp_path / f"v{fps}.mp4")
@@ -204,9 +204,9 @@ def test_align_segments_without_claps():
 
 
 def test_calibration_timeline_for_a_knocked_tripod():
-    from futsal.homography import Calibration, calibration_at, timeline_from_json
-    from futsal.pipeline.detect import Detection
-    from futsal.pipeline.run import to_observations
+    from futsal.geometry.homography import Calibration, calibration_at, timeline_from_json
+    from futsal.detect.person import Detection
+    from futsal.track.run import to_observations
     court = Court()
     H = np.array([[0.02, 0.001, -5.0], [0.0005, 0.05, -10.0], [0.0, 0.0001, 1.0]])
     before = Calibration(H, 1.0)

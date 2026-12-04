@@ -13,11 +13,11 @@ try:
 except ImportError:  # pragma: no cover
     pass
 
-from ..court import GOAL_DEPTH, GOAL_WIDTH, Court
-from ..camera import PLAYER_HEIGHT
-from . import coverage as cov
-from . import observe, scenario
-from .layout import HFOV_AVERAGE, HFOV_NARROW, HFOV_WIDE, TRIPOD_HEIGHT, Layout, diagonal
+from futsal.geometry.court import GOAL_DEPTH, GOAL_WIDTH, Court
+from futsal.geometry.camera import PLAYER_HEIGHT
+from futsal.sim import coverage as cov
+from futsal.sim import observe, scenario
+from futsal.sim.layout import HFOV_AVERAGE, HFOV_NARROW, HFOV_WIDE, TRIPOD_HEIGHT, Layout, diagonal
 
 RUNOFF = 2.8
 PITCH_GREEN, LINE = "#23b14d", "white"

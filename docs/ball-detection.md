@@ -1,6 +1,6 @@
 # 공 검출: 학습 계획과 도구
 
-> 2026-11-16: 지금 파이프라인의 공 단계는 차재혁 님의 `ball_tracking/`입니다 (공 전용 YOLO26s, 사용법은 `ball_tracking/README.md`, 지도에 올리는 법은 README의 [한 번에 돌리기](../README.md#한-번에-돌리기)). 이 문서는 그 전에 만든 우리 도구 `src/futsal/ball/`의 기록입니다.
+> 2026-11-16: 지금 파이프라인의 공 단계는 차재혁 님의 `futsal/ball/`입니다 (공 전용 YOLO26s, 사용법은 `docs/ball-tracking.md`, 지도에 올리는 법은 README의 [한 번에 돌리기](../README.md#한-번에-돌리기)). 이 문서는 그 전에 만든 우리 도구 `src/futsal/ball/`의 기록입니다.
 
 COCO로 학습된 YOLO 사전학습 모델에도 `sports ball`(클래스 32)이 있지만, 우리 촬영 조건에서는 거의 못 찾습니다.
 그래서 **지금부터 우리 영상 라벨링 + 공개 풋살 데이터로 공 전용 모델을 학습**합니다. 코드는 `src/futsal/ball/`에 있습니다.
@@ -29,23 +29,23 @@ YOLO는 화면 전체를 640px로 줄여서 보기 때문에 먼 공은 2~5px �
 pip install -e ".[vision]"
 
 # 1) 라벨링할 프레임 뽑기 (1초에 한 장 + 화면 변화가 큰 순간 추가)
-python -m futsal.ball frames cam1.mp4 --out labeling/cam1 --every 1.0
-python -m futsal.ball frames cam2.mp4 --out labeling/cam2 --every 1.0
+python -m training.ball.v0 frames cam1.mp4 --out labeling/cam1 --every 1.0
+python -m training.ball.v0 frames cam2.mp4 --out labeling/cam2 --every 1.0
 
 # 2) 라벨링 (아래 규칙) → YOLO 형식 라벨을 labeling/labels/ 에 저장
 
 # 3) 원본 프레임 + 라벨 → 640px 조각 학습 데이터 (영상마다 뒤쪽 20% 시간 구간을 검증용으로 분리)
-python -m futsal.ball tiles --images labeling/cam1 --labels labeling/labels --out datasets/ball
-python -m futsal.ball tiles --images labeling/cam2 --labels labeling/labels --out datasets/ball
+python -m training.ball.v0 tiles --images labeling/cam1 --labels labeling/labels --out datasets/ball
+python -m training.ball.v0 tiles --images labeling/cam2 --labels labeling/labels --out datasets/ball
 
 # 4) 공개 데이터셋 합치기 (공 클래스 번호만 지정하면 나머지 라벨은 버림)
-python -m futsal.ball merge --src downloads/futsal-ball --ball-class 0 --out datasets/ball --prefix rf1
+python -m training.ball.v0 merge --src downloads/futsal-ball --ball-class 0 --out datasets/ball --prefix rf1
 
 # 5) 학습 (GPU 필요 → Colab 권장, 아래 참고)
-python -m futsal.ball train --data datasets/ball/data.yaml --model yolo26s.pt --epochs 100
+python -m training.ball.v0 train --data datasets/ball/data.yaml --model yolo26s.pt --epochs 100
 
 # 6) 영상에서 공 찾기 + 궤적 정리 → 프레임별 공 위치 JSON
-python -m futsal.ball detect cam1.mp4 --model runs/detect/ball/weights/best.pt --out cam1.ball.json
+python -m training.ball.v0 detect cam1.mp4 --model runs/detect/ball/weights/best.pt --out cam1.ball.json
 ```
 
 결과 `cam1.ball.json`은 프레임마다 `{frame, t, u, v, conf, source}`이고 `source`는 `detected`(검출) / `interpolated`(보간) / `missing`(없음)입니다. 좌표는 **픽셀**입니다 (이유는 [공중에 뜬 공](#한계-공중에-뜬-공) 참고).
@@ -91,7 +91,7 @@ GPU가 없으면 Google Colab 무료 T4로 충분합니다.
 !git clone https://github.com/jjs523/futsal-analytics && cd futsal-analytics && pip install -e ".[vision]"
 from google.colab import drive; drive.mount('/content/drive')
 # datasets/ball 폴더를 Drive에 올려두고 경로 지정 (data.yaml 안의 path도 Colab 경로로 바꾸기)
-!cd futsal-analytics && python -m futsal.ball train --data /content/drive/MyDrive/ball/data.yaml --model yolo26s.pt --epochs 100
+!cd futsal-analytics && python -m training.ball.v0 train --data /content/drive/MyDrive/ball/data.yaml --model yolo26s.pt --epochs 100
 ```
 
 - 학습 설정(`train` 명령 안): 축소 증강은 약하게(`scale=0.3`, 공이 더 작아져 사라지지 않게), 좌우 뒤집기·밝기 변화는 유지, 회전 없음, 30 에폭 개선 없으면 조기 종료.

@@ -6,7 +6,7 @@
 The scene: six players on a 40 x 20 m pitch filmed by two cameras from opposite long sides (simple homographies),
 two team-A players crossing (their boxes overlap in both views), a few low-confidence boxes, spectator / clutter
 boxes, and a camera-2 calibration that is off by a smooth known field. The research parity check runs when
-experiments/cache is present and is skipped otherwise.
+research/cache is present and is skipped otherwise.
 """
 import os
 import sys
@@ -14,15 +14,15 @@ import sys
 import numpy as np
 import pytest
 
-from futsal.court import Court
-from futsal.homography import Calibration
-from futsal.pipeline import identity, tracklets
-from futsal.pipeline.align import VALID_MARGIN_M, align_cameras
-from futsal.pipeline.boxes import CamBoxes, TrackPoint, assign_teams, build_cam_boxes, cams_from_cache
-from futsal.pipeline.detect import FEAT_LEN, Detection
+from futsal.geometry.court import Court
+from futsal.geometry.homography import Calibration
+from futsal.track import identity, tracklets
+from futsal.track.align import VALID_MARGIN_M, align_cameras
+from futsal.track.boxes import CamBoxes, TrackPoint, assign_teams, build_cam_boxes, cams_from_cache
+from futsal.detect.person import FEAT_LEN, Detection
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(ROOT, "experiments", "cache")
+CACHE = os.path.join(ROOT, "research", "cache")
 COURT = Court()
 RATE = 10.0
 START = 100.0                    # window start on the reference (cam1) clock, s
@@ -367,18 +367,18 @@ def test_fill_gaps_is_exact_on_constant_velocity():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Research parity on the cached match (runs whenever experiments/cache is there)
+# Research parity on the cached match (runs whenever research/cache is there)
 # ---------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.skipif(not os.path.exists(os.path.join(CACHE, "meta.json"))
-                    or not os.path.exists(os.path.join(ROOT, "experiments", "xview.py")),
-                    reason="needs experiments/cache and the research code")
+                    or not os.path.exists(os.path.join(ROOT, "research", "xview.py")),
+                    reason="needs research/cache and the research code")
 def test_build_tracklets_partition_matches_research_xview(monkeypatch):
     """src path (cache -> CamBoxes -> align_cameras -> build_tracklets) gives the research xview partition box for box.
     Teams come from the research yellow-bib rule (Y -> A, N -> B): assign_teams is checked against that rule in
     test_boxes, and a handful of its different labels move the pair_views team gate."""
     pytest.importorskip("scipy")
-    sys.path.insert(0, os.path.join(ROOT, "experiments"))
+    sys.path.insert(0, os.path.join(ROOT, "research"))
     import xview
     from harness import Data
     monkeypatch.setenv("FUTSAL_LEGACY_GRID", "1")      # research per-camera code also walks off-grid boxes: compare

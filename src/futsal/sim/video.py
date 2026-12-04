@@ -5,11 +5,11 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from ..camera import PLAYER_HEIGHT, Camera
-from ..court import Court
-from ..tracks import TrackSet
+from futsal.geometry.camera import PLAYER_HEIGHT, Camera
+from futsal.geometry.court import Court
+from futsal.analytics.tracks import TrackSet
 
-from .scenario import GK_VEST_BGR, VEST_BGR
+from futsal.sim.scenario import GK_VEST_BGR, VEST_BGR
 
 TEAM_BGR = VEST_BGR                                        # kept for older callers
 GRASS_BGR = (59, 122, 42)

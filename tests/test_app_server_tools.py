@@ -1,7 +1,7 @@
-"""tools/app_server: tracks.json -> app server position samples (no server needed)."""
+"""service/app_server: tracks.json -> app server position samples (no server needed)."""
 import math
 
-from tools.app_server.tracks_to_positions import samples, server_distance
+from service.app_server.tracks_to_positions import samples, server_distance
 
 
 def _tracks():
