@@ -1,6 +1,7 @@
 """Pose teacher candidates (docs/redesign.md, step 0) on the person boxes of an analysis run.
 
-    python research/pose_teacher/infer.py OUT_DIR MODEL RUN_DIR [RUN_DIR ...]      MODEL: sapiens1b | rtmw-x | yolo-pose
+    python research/pose_teacher/infer.py OUT_DIR MODEL RUN_DIR [RUN_DIR ...]
+    MODEL: sapiens1b | rtmw-x | yolo-pose | student:<weights of training/pose> (written as student-<training run>)
 
 RUN_DIR: a run of futsal.pipeline.analyze with det_cam1/2.json (boxes at 10 Hz). Every box with conf >= MIN_CONF is
 cut out of its video frame and given to the model (top-down); the one-stage yolo-pose sees the whole frame and its
@@ -117,6 +118,23 @@ class YoloPose:
         return out
 
 
+class Student:
+    """A student trained by training/pose (one person per picture, 23 joints, the score says "seen")."""
+
+    def __init__(self, weights: str):
+        from ultralytics import YOLO
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))          # training/ is not an installed package
+        from training.pose import dataset, eval as pose_eval
+        self.m, self.d, self.e = YOLO(weights), dataset, pose_eval
+
+    def __call__(self, frame, boxes):
+        Ms = [self.d.crop_matrix(b) for b in boxes]
+        kp = self.e.predict(self.m, [cv2.warpAffine(frame, M, (self.d.W, self.d.H), flags=cv2.INTER_LINEAR) for M in Ms], self.d.H)
+        for k, M in zip(kp, Ms):
+            k[:, 0], k[:, 1] = (k[:, 0] - M[0, 2]) / M[0, 0], (k[:, 1] - M[1, 2]) / M[0, 0]
+        return kp
+
+
 MODELS = {"sapiens1b": Sapiens, "rtmw-x": RTMW, "yolo-pose": YoloPose}
 
 
@@ -148,7 +166,12 @@ def run_camera(model, det_file: Path, video: str) -> np.ndarray:
 def main():
     out, name = Path(sys.argv[1]), sys.argv[2]
     out.mkdir(parents=True, exist_ok=True)
-    model = MODELS[name]()
+    if name.startswith("student:"):                                # student:<weights>, files named "student-<run>"
+        weights = Path(name.split(":", 1)[1]).expanduser()
+        name = "student-" + (weights.parents[1].name if weights.parent.name == "weights" else weights.stem)
+        model = Student(str(weights))
+    else:
+        model = MODELS[name]()
     for run in map(Path, sys.argv[3:]):
         for cam in ("cam1", "cam2"):
             kp = run_camera(model, run / f"det_{cam}.json", video_of(run, cam))
