@@ -1,0 +1,25 @@
+# 사람 검출 미세조정의 시작점. 학습 클립이 아직 없습니다 (training/person/README.md 의 '학습 데이터').
+# 클립을 라벨링하면 [[dataset.sources]] 에 적고: python -m training.train training/person/configs/yolo26x_ft.toml
+name = "person_yolo26x_ft"
+area = "person"
+
+[dataset]
+name = "person_v1"                        # → FUTSAL_DATA/datasets/person/person_v1
+classes = ["person"]                      # 선수와 다른 사람을 한 클래스로 (파이프라인은 코트 위치로 거름)
+
+# [[dataset.sources]]                     # 예: 다른 경기에서 라벨링한 2분 클립 (MOT 1.1, CVAT 내보내기)
+# path = "person/sources/1103_cam2_0600"
+# split = "train"
+# every = 2
+
+[train]
+model = "person"                          # configs/models.toml 의 person (YOLO26x COCO) 에서 시작
+epochs = 30
+imgsz = 1280
+batch = 2                                 # 8GB 그래픽 메모리
+workers = 2
+plots = false
+
+[eval]
+imgsz = 1280
+every = 5

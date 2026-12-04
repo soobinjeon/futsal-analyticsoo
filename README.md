@@ -22,10 +22,13 @@ futsal-analytics/
 │   ├── sync.py          소리로 두 영상 시간 맞추기
 │   ├── paths.py         데이터·모델·결과 폴더 (환경변수로 바꿈)
 │   └── models.py        모델 이름 → 파일 (configs/models.toml)
-├── training/            모델 개발 (설치되지 않음)
+├── training/            모델 개발 (설치되지 않음): 데이터셋 → 학습 → 채점 → 등록
+│   ├── ball/            공 검출: 데이터셋, 설정(configs/), 11/03 정답 채점. v0/ 은 예전 도구
+│   ├── person/          사람 검출: 데이터셋(MOT 클립), 10/8 선수 정답 채점
+│   ├── reid/            선수 외형 특징: 같은 선수 찾기 채점
 │   ├── court/           코트 키포인트·라인 분할: 데이터셋 만들기, 학습 노트북, 자동 보정 평가 (eval/)
-│   ├── ball/v0/         예전 공 도구 (라벨링 프레임 뽑기, 조각 데이터셋, 학습)
-│   └── eval/            정답 만들기 (SAM 3 자동 라벨 정리)
+│   ├── eval/            정답 만들기 (SAM 3 자동 라벨 정리)
+│   └── train.py, register.py, common.py   공통: 설정대로 학습, 모델 등록
 ├── service/             서비스
 │   ├── app/             개발용 분석 서버 (FastAPI). 아직 예전 경로를 씀 → 다음 단계에서 새 파이프라인으로
 │   ├── app_server/      tracks.json 을 Playbook 앱 서버로 보내기
@@ -94,8 +97,13 @@ python -m futsal.calib.auto_match <cam1.mp4> <cam2.mp4> --match <경기> --yes  
 
 ## 모델 개발
 
-- 모델을 학습하면 `FUTSAL_MODELS` 아래에 두고 `configs/models.toml`에 이름·파일·체크섬·출처를 적습니다. 파이프라인은 이름으로만 찾습니다.
-- 사람·공·ReID 학습 코드는 `training/`에 새로 만들 예정입니다. 지금은 코트 모델(`training/court/`)과 예전 공 도구(`training/ball/v0/`)만 있습니다.
+```bash
+python -m training.ball.eval ball                                   # 지금 공 모델을 11/03 정답으로 채점
+python -m training.train training/ball/configs/v3_s.toml           # 설정대로 데이터셋 만들기 + 학습
+python -m training.register ball <best.pt> --version <이름>         # 모델 폴더로 복사, configs/models.toml 갱신
+```
+
+영역마다(공, 사람, ReID, 코트) 같은 흐름이고, 지금 모델의 점수와 데이터 상태는 [training/README.md](training/README.md)에 있습니다. 파이프라인은 모델을 이름으로만 찾으므로, 같은 이름으로 등록하면 바로 새 모델을 씁니다.
 
 ## 테스트
 

@@ -1,0 +1,34 @@
+# ball_v3_s 재현 (2026-12-02, 차재혁의 train_v3_s.py + build_dataset_v3.py 와 같은 설정).
+# 등록된 모델: FUTSAL_MODELS/ball/ball_v3_s/ (configs/models.toml 의 ball)
+name = "ball_v3_s"
+area = "ball"
+
+[dataset]
+name = "ball_v3"                          # → FUTSAL_DATA/datasets/ball/ball_v3
+classes = ["ball"]
+
+[[dataset.sources]]                       # 우리 영상에서 뽑아 라벨링한 사진 약 150장 (원본: 차재혁 PC C:\futsal\ball_dataset\yolo)
+path = "ball/sources/ours"
+layout = "yolo"
+prefix = "ours"
+repeat_train = 5                          # 공개 데이터에 묻히지 않게 학습에서 5번
+
+[[dataset.sources]]                       # Roboflow Universe "Futsal Ball detection" v4 (David Carvalho, CC BY 4.0), 2052장
+path = "ball/sources/roboflow_futsal_ball_v4"
+layout = "roboflow"
+prefix = "rf"
+resize = [1280, 720]                      # 1280x1280 으로 늘어난 사진을 원래 비율로
+
+[train]                                   # Ultralytics train() 인자
+model = "yolo26s.pt"
+epochs = 50
+patience = 15
+imgsz = 1280
+batch = 4
+workers = 2
+scale = 0.3
+degrees = 0.0
+plots = false
+
+[eval]
+imgsz = [1280, 1920]
