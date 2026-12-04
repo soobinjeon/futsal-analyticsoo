@@ -1,0 +1,35 @@
+# 관절 23점 학생 모델의 기준선: 사람 한 명을 잘라 넣는 방식, YOLO26s-pose 에서 시작 (docs/prelabel.md, training/pose/README.md).
+# python -m training.train training/pose/configs/crop_s.toml
+name = "pose_crop_s"
+area = "pose"
+
+[dataset]
+name = "pose_1008_game1"                  # → FUTSAL_DATA/datasets/pose/pose_1008_game1
+every = 5                                 # 클립의 5프레임마다 (초당 2장)
+# exclude = ["~/dataset/futsal/prelabel/check_1008.json"]     # 사람이 확인한 관절 정답의 프레임은 뺌
+
+[[dataset.sources]]                       # 10/8 첫 경기. 6~10분은 추적 정답과 관절 정답 구간이라 채점용
+match = "1008"
+clips = ["0-120", "120-120", "240-120", "600-120", "720-120", "840-120", "960-120", "1080-120", "1200-73"]
+split = "train"
+
+[[dataset.sources]]
+match = "1008"
+clips = ["360-120", "480-120"]
+split = "val"
+
+[train]
+model = "yolo26s-pose.pt"                 # COCO 17점 사전학습. 관절 머리는 23점으로 새로 만들어짐
+epochs = 40
+imgsz = 384
+batch = 64
+workers = 8
+mosaic = 0.0                              # 사진 한 장에 한 사람이라는 전제를 깨지 않게
+fliplr = 0.5
+degrees = 15.0
+scale = 0.3
+translate = 0.1
+plots = false
+
+[eval]
+imgsz = 384

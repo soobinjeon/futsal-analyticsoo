@@ -27,6 +27,7 @@
 | [ball/](ball/) | `ball` | ball_v3_s (YOLO26s, 우리 사진 + Roboflow) | `datasets/ball_gt_1103` (11/03, 공 338개) | imgsz 1920: P 0.822 R 0.858 | 데이터셋·학습·채점·등록. 학습 원본은 아직 없음 |
 | [person/](person/) | `person` | YOLO26x COCO 그대로 | `datasets/person_mot_1008` (10/8 cam1, 선수 ID) | AP50 0.984, R 0.986 | 데이터셋·채점, 학습 설정은 시작점 (학습 클립 없음) |
 | [reid/](reid/) | `reid` | OSNet-AIN (MSMT17) 그대로 | 같은 선수 ID 정답 | rank-1 0.90~0.94, 노란 조끼 팀 mAP 0.68~0.75 | 채점만 |
+| [pose/](pose/) | (아직 등록 안 함) | 없음. 기준선은 YOLO26s-pose를 한 사람 사진으로 학습 | 사람이 확인한 관절 정답(`service.label.joints`), 두 카메라 광선 | 아직 없음 | 사전 라벨에서 데이터셋 만들기, 학습 설정, 채점 |
 | [court/](court/) | `court_seg`, `court_keypoint` | 라인 분할 (윤호근) | `court/eval/` | | 데이터셋 만들기, Colab 노트북 (`datasets/court_seg_auto`) |
 
 `ball/v0/`은 예전 공 도구(라벨링 프레임 뽑기, 조각 데이터셋), `eval/sam3_gt.py`는 SAM 3로 정답 후보를 만드는 도구입니다.
