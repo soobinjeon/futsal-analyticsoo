@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "research" / "prelabel"))
 from build import CAMS, load  # noqa: E402
 
-from futsal import paths  # noqa: E402
+from service.label.frames import Videos, window  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 VIEWER = HERE.parent / "viewer"
@@ -45,9 +45,8 @@ class Game:
             meta, cams = load(p)
             self.clips[meta["window"]] = (meta, cams)
         meta = next(iter(self.clips.values()))[0]
-        self.videos = {c: str(paths.videos() / self.match / meta["videos"][c]) for c in CAMS}
+        self.videos = Videos(self.match, meta["videos"])
         self.court = meta.get("court", [40.0, 20.0])
-        self.lock, self.caps = threading.Lock(), {}
         self.chains, self.shots = [], {}
         for ch in raw["chains"]:
             self.chains.append(self.describe(ch))
@@ -93,17 +92,10 @@ class Game:
             return None
         t, _, clip, row = shots[i]
         x1, y1, x2, y2 = self.clips[clip][1][cam]["box"][row].astype(float)
-        with self.lock:
-            cap = self.caps.get(cam) or self.caps.setdefault(cam, cv2.VideoCapture(self.videos[cam]))
-            cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
-            ok, img = cap.read()
-        if not ok:
+        img = self.videos.read(cam, t)
+        if img is None:
             return None
-        h, w = y2 - y1, x2 - x1
-        half = max(1.1 * w, 0.42 * h)
-        cx = (x1 + x2) / 2
-        a, b = int(max(cx - half, 0)), int(min(cx + half, img.shape[1]))
-        top, bot = int(max(y1 - 0.25 * h, 0)), int(min(y2 + 0.15 * h, img.shape[0]))
+        a, top, b, bot = window((x1, y1, x2, y2), img.shape, 1.1, (0.25, 0.15), 0.42)
         cut = img[top:bot, a:b].copy()
         s = CROP_H / max(cut.shape[0], 1)
         cut = cv2.resize(cut, (max(int(cut.shape[1] * s), 1), CROP_H), interpolation=cv2.INTER_CUBIC if s > 1 else cv2.INTER_AREA)

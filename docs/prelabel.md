@@ -93,11 +93,25 @@ python -m service.label.names chains.json $FUTSAL_DATA/prelabel      # http://12
 
 `research/prelabel/long_id.py chains.json LABEL_DIR out.json`이 이름 붙은 조각에서 **긴 ID 정답**(10초마다 선수별 두 카메라 박스와 코트 위치)을 냅니다. "섞임"과 이름 없는 조각은 넣지 않습니다.
 
+## 통과한 라벨의 표본 확인 (관절 정답)
+
+```
+python -m service.label.joints check.json $FUTSAL_DATA/prelabel 1008 --n 300 --flagged 60 --clips 360-120 480-120
+python -m service.label.joints check.json --report
+```
+
+처음 실행할 때 표본을 뽑아 `check.json`에 적고, 그 뒤로는 그 파일을 이어서 씁니다. 표본은 검사를 통과한 줄 300개와 확인 목록에 오른 줄 60개이고, 카메라 × 키(80픽셀 미만, 80~140, 140 이상) × "가려진 관절이 있는가"의 12개 묶음에서 같은 수씩 뽑습니다(작고 가려진 사람이 표본에서 빠지지 않게). 화면에는 어느 쪽인지 표시하지 않고 섞어서 보여 줍니다.
+
+- 한 사람씩 선생의 관절을 사진 위에 보여 줍니다. 맞으면 `Enter`, 틀린 관절은 끌어서 옮기고, 관절을 누르면 보임 ↔ 가려짐이 바뀝니다. 박스가 틀리면 `B`, 사진으로 알 수 없으면 `U`.
+- `--report`가 통과한 줄과 목록에 오른 줄을 따로 셉니다: 손대지 않은 비율, 박스가 틀린 비율, 관절 묶음별로 옮긴 비율과 옮긴 거리(키 대비). 통과한 줄에서 손댄 것이 적고 목록에 오른 줄에서 많아야 검사가 제 일을 하는 것입니다.
+- 받아들였거나 고친 줄은 그대로 **관절 정답**입니다. 그래서 `--clips`로 채점용으로 남겨 둔 클립에서만 뽑고(10/8 6~10분은 추적 정답 구간이라 이미 학습에서 빠짐), `check.json`에 있는 프레임은 학습에 넣지 않습니다.
+- 선생의 관절을 먼저 보고 판단하므로 사람은 받아들이는 쪽으로 기웁니다. "맞음" 비율은 위쪽 한계로 읽습니다.
+
 ## 다음
 
 - **10/8 첫 경기에 이름 붙이기:** 사전 라벨이 다 돌면 묶음을 만들고 위 도구로 이름을 붙입니다. 사람이 하는 일입니다. 해 보면서 묶음 수와 걸리는 시간을 잽니다.
 - **섞인 묶음 자르기:** 지금은 "섞임"으로 표시해 정답에서 빼기만 합니다. 거절된 연결과 함께, 어디서 바뀌는지 찍어 자르는 화면이 필요한지는 실제로 몇 개 나오는지 보고 정합니다.
-- **통과한 라벨의 표본 확인:** 확인 목록에 없는 라벨 수백 건을 사람이 보고 맞는 비율을 잽니다. 관절 정답을 겸합니다.
+- **표본 확인하기:** 위 도구로 10/8 6~10분 구간의 360명을 확인합니다. 사람이 하는 일입니다.
 - **학생 모델 학습용 내보내기:** 클립 파일에서 박스·관절·보임 표시를 학습 형식으로 내보내고, 확인 목록에 있는 줄과 코트 밖의 어긋난 줄은 학습에서 뺍니다.
 
 ## 아직 모르는 것
@@ -117,6 +131,8 @@ python research/prelabel/build.py SAM_DIR 1008n POSE_DIR rtmw-x LABEL_DIR $FUTSA
 python research/prelabel/swap_test.py LABEL_DIR/1008_600-60.npz
 # 조각 잇기 (--gt: 추적 정답이 있는 구간에서 묶음 채점. 145.30은 10/8 cam1 원본 영상과 맞춘 영상의 시간 차)
 python research/prelabel/chains.py $FUTSAL_DATA/prelabel 1008 chains.json --gt $FUTSAL_DATA/datasets/person_mot_1008/cam1_0900 cam1 145.30
+# 표본 확인 (관절 정답)
+python -m service.label.joints check.json $FUTSAL_DATA/prelabel 1008 --clips 360-120 480-120
 # 묶음에 이름 붙이기, 긴 ID 정답 내보내기
 python -m service.label.names chains.json $FUTSAL_DATA/prelabel
 python research/prelabel/long_id.py chains.json $FUTSAL_DATA/prelabel long_id.json
