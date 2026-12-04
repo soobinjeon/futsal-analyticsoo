@@ -1,108 +1,193 @@
-"""End-to-end through the HTTP API with synthetic videos (no GPU / YOLO needed)."""
-import numpy as np
+"""The analysis server's HTTP flow (service/app): videos (upload or link) -> calibrate (propose, approve) -> analyze
+-> results. futsal.calib.auto_match.run and futsal.pipeline.analyze.analyze are replaced by fakes that write the files
+the real ones write (both are tested on their own)."""
+import json
+
 import pytest
 
-pytest.importorskip("fastapi")              # the server extra (pip install -e ".[server]"); the rest runs without it
+pytest.importorskip("fastapi")              # the service extra (pip install -e ".[service]")
 from fastapi.testclient import TestClient
 
-from futsal import Court
-from futsal.detect import person as detect
-from futsal.sim import layout, scenario, video
+from futsal.calib import auto_match
+from futsal.pipeline import analyze as pipeline
 from service.app import worker
 from service.app.main import create_app
 
-COURT = Court(40, 20)
-SCALE = 0.5            # videos are rendered at 960x540
-
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setitem(worker.DETECTOR_FACTORY, "factory", lambda: detect.color_blob_detector(video.TEAM_BGR))
-    monkeypatch.setattr(worker, "DETECT_HZ", 1000.0)      # every frame
-    app = create_app(str(tmp_path / "data"), start_worker=False)
+def env(tmp_path, monkeypatch):
+    for var, sub in (("FUTSAL_VIDEOS", "videos"), ("FUTSAL_MATCHES", "matches"), ("FUTSAL_RUNS", "runs")):
+        monkeypatch.setenv(var, str(tmp_path / sub))
+    calls = {"calibrate": [], "analyze": []}
+
+    def fake_calibrate(videos, match, *, approve=None, force=False, court=None, offset=None, log=print, **kw):
+        calls["calibrate"].append({"videos": videos, "match": match, "approve": approve, "court": court, "offset": offset})
+        d = tmp_path / "matches" / match
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "sync.json").write_text(json.dumps({"offset_a_minus_b_s": 12.5}))
+        for n in (1, 2):
+            (d / f"auto_overlay_cam{n}.jpg").write_bytes(b"\xff\xd8jpeg")
+            if approve is None or approve(n, str(d / f"auto_overlay_cam{n}.jpg")):
+                (d / f"calib_cam{n}.json").write_text("{}")
+                (d / f"H_cam{n}.json").write_text("{}")
+        log("calibrated")
+        return 0 if approve is None else 1
+
+    def fake_analyze(videos, start, duration, out=None, opts=None, log=print):
+        calls["analyze"].append({"videos": videos, "start": start, "duration": duration, "opts": opts})
+        if start < 0:
+            raise pipeline.InputError("bad window")
+        run = tmp_path / "runs" / "m1" / f"{start:g}-{duration:g}"
+        run.mkdir(parents=True)
+        (run / "tracks.json").write_text(json.dumps({"players": [], "fps": 10, "n_frames": 0}))
+        (run / "summary.json").write_text(json.dumps({"window_cam1_s": [start, start + duration], "tracker": "v2",
+                                                      "ids": 10, "ids_over_half": 9, "events": 2}))
+        (run / "events.csv").write_text("x\n")
+        (run / "det_cam1.json").write_text("{}")
+        log("analysed")
+        return {"out": str(run), "files": [str(run / "tracks.json")], "tracker": "v2", "ids": 10, "ids_over_half": 9,
+                "events": 2}
+
+    monkeypatch.setattr(auto_match, "run", fake_calibrate)
+    monkeypatch.setattr(pipeline, "analyze", fake_analyze)
+    app = create_app(str(tmp_path / "service"), start_worker=False)
     with TestClient(app) as c:
-        c.store = app.state.store
+        c.store, c.tmp, c.calls = app.state.store, tmp_path, calls
         yield c
 
 
-def upload(client, mid, cam, seq, path, chunk=50_000):
-    data = open(path, "rb").read()
-    url = f"/api/matches/{mid}/cameras/{cam}/segments/{seq}"
+def upload(c, mid, cam, data: bytes, name="cam.mp4", chunk=7):
+    url = f"/api/matches/{mid}/videos/{cam}"
     off = 0
     while off < len(data):
-        r = client.head(url)
-        assert int(r.headers["Upload-Offset"]) == off
-        r = client.patch(url, content=data[off:off + chunk], headers={"Upload-Offset": str(off)})
-        assert r.status_code == 204
+        assert int(c.head(url).headers["Upload-Offset"]) == off
+        r = c.patch(url, params={"name": name} if off == 0 else None, content=data[off:off + chunk],
+                    headers={"Upload-Offset": str(off)})
+        assert r.status_code == 204, r.text
         off = int(r.headers["Upload-Offset"])
-    return client.post(url + "/complete", json={"t0": None})
+    return c.post(url + "/complete")
 
 
-def taps_for(cam):
-    kp = COURT.keypoints()
-    uv, ok = cam.project(np.array(list(kp.values())))
-    return {n: [float(u * SCALE), float(v * SCALE)] for n, (u, v), o in zip(kp, uv, ok) if o}
+def status(c, mid="m1"):
+    return c.get(f"/api/matches/{mid}").json()["status"]
 
 
-def test_full_match_flow(client, tmp_path):
-    truth = scenario.synthetic_match(COURT, seconds=12, fps=10, seed=7)
-    cams = layout.diagonal(COURT, 5).build(layout.HFOV_AVERAGE)
-    m = client.post("/api/matches", json={"court": "40x20", "title": "test"}).json()
-    mid = m["id"]
-    assert client.get(f"/api/matches/{mid}/tracks").status_code == 404
-    for name, cam in cams.items():
-        path = tmp_path / f"{name}.mp4"
-        video.render(cam, COURT, truth, str(path), scale=SCALE)
-        assert upload(client, mid, name, 0, path).status_code == 200
-        r = client.get(f"/api/matches/{mid}/cameras/{name}/frame", params={"t": 1})
-        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
-        # the scaled-down video is calibrated in its own pixel space, like a real frame grab
-        r = client.post(f"/api/matches/{mid}/cameras/{name}/calibration", json={"taps": taps_for(cam)})
-        assert r.status_code == 200 and r.json()["rms_px"] < 1
-    assert client.post(f"/api/matches/{mid}/finish", json={"offsets": {"cam1": 0, "cam2": 0}}).status_code == 200
-    assert worker.drain(client.store) == 3
-    m = client.get(f"/api/matches/{mid}").json()
-    assert m["status"] == "done", m
-    tr = client.get(f"/api/matches/{mid}/tracks").json()
-    assert tr["court"] == {"length": 40.0, "width": 20.0}
-    assert 8 <= len(tr["players"]) <= 16
-    assert {p["team"] for p in tr["players"]} == {"A", "B"}
+def test_upload_link_calibrate_analyze(env):
+    c = env
+    assert c.post("/api/matches", json={"id": "m1", "title": "test"}).status_code == 201
+    assert status(c) == "created"
+    r = upload(c, "m1", 1, b"0123456789" * 5, name="Playbook_1_A.mp4")
+    assert r.status_code == 200 and r.json()["bytes"] == 50 and r.json()["complete"]
+    assert (c.tmp / "videos" / "m1" / "Playbook_1_A.mp4").read_bytes() == b"0123456789" * 5
+    assert status(c) == "uploading"
+    linked = c.tmp / "elsewhere" / "cam2.mp4"
+    linked.parent.mkdir()
+    linked.write_bytes(b"x" * 9)
+    r = c.post("/api/matches/m1/videos/2/link", json={"path": str(linked)})
+    assert r.status_code == 200 and not r.json()["uploaded"]
+    assert status(c) == "ready"
+
+    assert c.post("/api/matches/m1/analyze", json={"start": 0, "duration": 30}).status_code == 409   # not calibrated
+    job = c.post("/api/matches/m1/calibrate", json={}).json()
+    assert status(c) == "calibrating"
+    assert c.post("/api/matches/m1/calibrate", json={}).status_code == 409                          # one job at a time
+    worker.drain(c.store)
+    assert c.get(f"/api/jobs/{job['id']}").json()["status"] == "done"
+    m = c.get("/api/matches/m1").json()
+    assert m["status"] == "needs_review" and m["calibration"]["cameras"] == {"cam1": "proposed", "cam2": "proposed"}
+    assert m["calibration"]["sync"]["offset_s"] == 12.5
+    assert c.get("/api/matches/m1/cameras/1/overlay").content == b"\xff\xd8jpeg"
+    call = c.calls["calibrate"][0]
+    assert call["videos"] == [str(c.tmp / "videos" / "m1" / "Playbook_1_A.mp4"), str(linked.resolve())]
+    assert call["match"] == "m1" and call["court"] == "40x20" and call["approve"](1, "x") is False
+
+    c.post("/api/matches/m1/calibrate", json={"approve": True, "offset": 12.4})
+    worker.drain(c.store)
+    assert status(c) == "calibrated" and c.calls["calibrate"][1]["approve"] is None
+    assert c.calls["calibrate"][1]["offset"] == 12.4
+    assert c.post("/api/matches/m1/calibrate", json={"approve": True}).status_code == 409             # done: force
+    assert len(c.calls["calibrate"]) == 2 and status(c) == "calibrated"
+    assert c.post("/api/matches/m1/calibrate", json={"approve": True, "force": True}).status_code == 202
+    worker.drain(c.store)
+    assert len(c.calls["calibrate"]) == 3 and status(c) == "calibrated"
+
+    job = c.post("/api/matches/m1/analyze", json={"start": 600, "duration": 30, "ball": True}).json()
+    assert status(c) == "analyzing"
+    worker.drain(c.store)
+    j = c.get(f"/api/jobs/{job['id']}").json()
+    assert j["status"] == "done" and j["result"]["ids"] == 10 and "analysed" in j["log"]
+    opts = c.calls["analyze"][0]["opts"]
+    assert opts.ball_model == "ball" and opts.video and opts.ids == "v2" and opts.court == "40x20"
+    m = c.get("/api/matches/m1").json()
+    assert m["status"] == "done" and m["runs"][0]["id"] == "600-30"
+    assert m["runs"][0]["files"] == ["events.csv", "summary.json", "tracks.json"]          # no detection caches
+    assert m["runs"][0]["summary"]["ids_over_half"] == 9
+    assert c.get("/api/matches/m1/tracks").json()["fps"] == 10
+    assert c.get("/api/matches/m1/runs/600-30/summary.json").json()["tracker"] == "v2"
+    assert c.get("/api/matches/m1/runs/600-30/det_cam1.json").status_code == 404
+    assert c.get("/api/matches/m1/runs/../tracks.json").status_code == 404
+    assert c.get("/api/matches/m1/runs/.hidden/tracks.json").status_code == 404
+    assert [x["id"] for x in c.get("/api/matches").json()] == ["m1"]
 
 
-def test_upload_offset_mismatch_is_rejected(client):
-    mid = client.post("/api/matches", json={}).json()["id"]
-    url = f"/api/matches/{mid}/cameras/cam1/segments/0"
-    assert client.patch(url, content=b"abc", headers={"Upload-Offset": "0"}).status_code == 204
-    assert client.patch(url, content=b"def", headers={"Upload-Offset": "0"}).status_code == 409
-    assert client.head(url).headers["Upload-Offset"] == "3"
+def test_bad_inputs(env):
+    c = env
+    assert c.post("/api/matches", json={"id": "../x"}).status_code == 400
+    assert c.post("/api/matches", json={"id": "m1", "court": "big"}).status_code == 422
+    assert c.post("/api/matches", json={"id": "m1"}).status_code == 201
+    assert c.post("/api/matches", json={"id": "m1"}).status_code == 409
+    assert c.get("/api/matches/nope").status_code == 404
+    url = "/api/matches/m1/videos/1"
+    assert c.patch(url, content=b"abc").status_code == 409                              # first upload must name it
+    assert c.patch(url, params={"name": "../evil.mp4"}, content=b"abc").status_code == 400
+    assert c.patch(url, params={"name": "a.txt"}, content=b"abc").status_code == 400
+    assert c.patch(url, params={"name": "a.mp4"}, content=b"abc", headers={"Upload-Offset": "0"}).status_code == 204
+    assert c.patch(url, content=b"def", headers={"Upload-Offset": "1"}).status_code == 409   # offset mismatch
+    assert c.post("/api/matches/m1/videos/2/complete").status_code == 409                    # nothing uploaded
+    assert c.patch("/api/matches/m1/videos/3", params={"name": "a.mp4"}, content=b"a").status_code == 400
+    assert c.post("/api/matches/m1/videos/2/link", json={"path": "relative.mp4"}).status_code == 400
+    assert c.post("/api/matches/m1/videos/2/link", json={"path": str(c.tmp / "none.mp4")}).status_code == 400
+    assert c.post("/api/matches/m1/videos/1/link", json={"path": str(c.tmp)}).status_code == 400
+    assert c.post("/api/matches/m1/calibrate", json={}).status_code == 409                   # videos first
+    assert c.get("/api/matches/m1/cameras/1/overlay").status_code == 404
+    assert c.post("/api/matches/m1/analyze", json={"start": 0, "duration": 0}).status_code == 422
+    assert c.get("/api/matches/m1/tracks").status_code == 404
+    assert c.get("/api/jobs/99").status_code == 404
 
 
-def test_bad_inputs(client):
-    assert client.post("/api/matches", json={"court": "big"}).status_code == 422
-    mid = client.post("/api/matches", json={}).json()["id"]
-    assert client.head(f"/api/matches/{mid}/cameras/phone/segments/0").status_code == 400
-    r = client.post(f"/api/matches/{mid}/cameras/cam1/calibration", json={"taps": {"centre": [1, 2]}})
-    assert r.status_code == 422
-    assert client.post(f"/api/matches/{mid}/finish", json={}).status_code == 409
+def test_failed_job_shows_on_the_match_and_in_its_log(env):
+    c = env
+    c.post("/api/matches", json={"id": "m1"})
+    for cam in (1, 2):
+        p = c.tmp / f"v{cam}.mp4"
+        p.write_bytes(b"v")
+        c.post(f"/api/matches/m1/videos/{cam}/link", json={"path": str(p)})
+    c.post("/api/matches/m1/calibrate", json={"approve": True})
+    worker.drain(c.store)
+    c.store.enqueue("m1", "analyze", {"start": -1, "duration": 30})           # the fake refuses this window
+    worker.drain(c.store)
+    j = c.store.jobs("m1")[0]
+    assert j["status"] == "failed" and j["error"] == "InputError: bad window"
+    assert status(c) == "failed"
+    assert "InputError" in c.get(f"/api/jobs/{j['id']}/log").text
+    c.post("/api/matches/m1/analyze", json={"start": 0, "duration": 30})         # a new job clears it
+    worker.drain(c.store)
+    assert status(c) == "done"
 
 
-def test_failed_detection_marks_match_failed(client, tmp_path, monkeypatch):
-    def boom():
-        raise RuntimeError("no GPU")
-    monkeypatch.setitem(worker.DETECTOR_FACTORY, "factory", boom)
-    mid = client.post("/api/matches", json={}).json()["id"]
-    url = f"/api/matches/{mid}/cameras/cam1/segments/0"
-    client.patch(url, content=b"not a video", headers={"Upload-Offset": "0"})
-    client.post(url + "/complete", json={})
-    worker.drain(client.store)
-    m = client.get(f"/api/matches/{mid}").json()
-    assert m["status"] == "failed" and "no GPU" in m["error"]
+def test_restart_requeues_a_running_job(env):
+    c = env
+    c.post("/api/matches", json={"id": "m1"})
+    job = c.store.enqueue("m1", "calibrate", {})
+    assert c.store.next_job()["id"] == job["id"]                                 # taken, then the server stopped
+    assert c.store.next_job() is None
+    c.store.requeue_running()
+    assert c.store.next_job()["id"] == job["id"]
 
 
-def test_demo_and_court(client):
-    m = client.post("/api/demo", params={"seconds": 20}).json()
-    tr = client.get(f"/api/matches/{m['id']}/tracks").json()
-    assert len(tr["players"]) == 10 and tr["n_frames"] == 200
-    assert all("distance_m" in p["stats"] for p in tr["players"])
-    c = client.get("/api/court", params={"size": "38x18"}).json()
-    assert c["length"] == 38 and len(c["keypoints"]) == 29
+def test_demo_and_court(env):
+    c = env
+    m = c.post("/api/demo", params={"seconds": 20}).json()
+    assert m["id"] == "demo1" and m["status"] == "done"
+    assert len(c.get("/api/matches/demo1/tracks").json()["players"]) == 10
+    assert c.get("/api/court", params={"size": "38x18"}).json()["length"] == 38

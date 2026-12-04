@@ -1,11 +1,11 @@
-"""Background job runner.
+"""Background jobs, one at a time (they share one GPU). Each writes its log to <store>/logs/<job>.log.
 
-Jobs:
-  segment   {camera, seq}  detect players in one uploaded segment (GPU-heavy, runs as soon as the segment arrives)
-  finalize  {}             sync cameras, pixels -> pitch, fuse, track, stats, write tracks.json
+  calibrate  {approve, force, offset}   futsal.calib.auto_match.run: two-camera clock offset (sync.json) and the court
+                                        calibration. approve=false only proposes (overlay pictures to check), true
+                                        tracks the court over the whole match (CPU, about 7-12 min per camera)
+  analyze    {start, duration, ...}     futsal.pipeline.analyze.analyze: one window -> tracks.json, summary.json, ...
 
-This in-process thread is enough for development and the demo. In production run the same `run_job`
-in a separate GPU worker process (e.g. Celery/RQ) that polls the same job table.
+The command-line tools do the same things (python -m futsal.calib.auto_match, python -m futsal.pipeline.analyze).
 """
 from __future__ import annotations
 
@@ -13,102 +13,66 @@ import logging
 import threading
 import traceback
 
-from futsal import Court
-from futsal.geometry.homography import Calibration
-from futsal.detect import person as detect
-from futsal.track import run
-
 from service.app.store import Store
 
 log = logging.getLogger("futsal.worker")
 
-# Swappable so tests / demos can use the synthetic colour-blob detector instead of YOLO.
-DETECTOR_FACTORY = {"factory": lambda: detect.yolo_detector()}
-DETECT_HZ = 10.0      # detections per second, whatever the video's frame rate (30 fps -> every 3rd frame, 60 -> 6th)
+
+def calibrate(store: Store, mid: str, p: dict, say) -> dict:
+    from futsal.calib import auto_match
+    videos = store.video_files(mid)
+    if videos is None:
+        raise RuntimeError("두 카메라 영상이 다 올라오지 않았습니다")
+    m = store.match(mid)
+    approve = None if p.get("approve") else (lambda n, overlay: False)
+    code = auto_match.run(videos, mid, approve=approve, force=bool(p.get("force")), court=m["court"],
+                          offset=p.get("offset"), log=say)
+    state = store.calibration_state(mid)
+    if p.get("approve") and not state["ready"]:
+        raise RuntimeError("보정을 끝내지 못했습니다 (로그 참고). 자동 인식이 안 되는 카메라는 클릭 보정"
+                           "(python -m futsal.calib.calibrate)으로 data/matches/<경기>/ 에 만듭니다")
+    return {"code": code, "calibration": state}
 
 
-def run_job(store: Store, job: dict) -> None:
-    mid, kind, p = job["match_id"], job["kind"], job["payload"]
-    if kind == "segment":
-        cam, seq = p["camera"], p["seq"]
-        seg = store.segment(mid, cam, seq)
-        t0 = seg["t0"] if seg["t0"] is not None else _implicit_t0(store, mid, cam, seq)
-        dets, fps, n = detect.detect_video(str(store.segment_path(mid, cam, seq)), DETECTOR_FACTORY["factory"](), rate_hz=DETECT_HZ, t0=t0)
-        detect.save(dets, str(store.detections_path(mid, cam, seq)), fps=fps, frames=n, t0=t0)
-        store.mark_processed(mid, cam, seq, n / fps)
-    elif kind == "finalize":
-        m = store.match(mid)
-        court = Court.parse(m["court"])
-        cals = {cam: Calibration.from_json(c) for cam, c in store.calibrations(mid).items()}
-        pending = [f"{s['camera']}#{s['seq']}" for s in m["segments"] if s["complete"] and not s["processed"]]
-        if pending:
-            raise RuntimeError(f"segments not processed (detection failed?): {pending}")
-        dets: dict[str, list] = {}
-        for s in m["segments"]:
-            if s["processed"]:
-                d, _ = detect.load(str(store.detections_path(mid, s["camera"], s["seq"])))
-                dets.setdefault(s["camera"], []).extend(d)
-        missing = sorted(set(dets) - set(cals))
-        if missing:
-            raise RuntimeError(f"cameras without calibration: {missing}")
-        offsets = m["offsets"] or _audio_offsets(store, mid, sorted(dets))
-        store.set_offsets(mid, offsets)
-        ts = run.build_tracks(court, dets, cals, offsets=offsets)
-        ts.dump(str(store.tracks_path(mid)))
-        store.set_status(mid, "done")
-    else:
-        raise ValueError(f"unknown job kind {kind}")
+def analyze(store: Store, mid: str, p: dict, say) -> dict:
+    from futsal.pipeline import analyze as pipeline
+    videos = store.video_files(mid)
+    if videos is None:
+        raise RuntimeError("두 카메라 영상이 다 올라오지 않았습니다")
+    opts = pipeline.Options(ids=p.get("ids", "v2"), ball_model="ball" if p.get("ball") else None,
+                            video=bool(p.get("video", True)), court=store.match(mid)["court"])
+    res = pipeline.analyze(videos, float(p["start"]), float(p["duration"]), opts=opts, log=say)
+    return {k: res[k] for k in ("out", "files", "tracker", "ids", "ids_over_half", "events")}
 
 
-def _audio_offsets(store: Store, mid: str, cams: list[str], min_confidence: float = 6.0) -> dict:
-    """Align every camera to the first one using the audio of their first segments. Falls back to 0 s
-    (videos started together) when there is no usable audio; the client can always send offsets explicitly."""
-    from futsal import sync
-    offsets = {c: 0.0 for c in cams}
-    if len(cams) < 2:
-        return offsets
+JOBS = {"calibrate": calibrate, "analyze": analyze}
+
+
+def run_job(store: Store, job: dict) -> dict:
+    with open(store.log_path(job["id"]), "a", encoding="utf-8") as f:
+        def say(msg: str) -> None:
+            print(msg, file=f, flush=True)
+        say(f"== {job['kind']} {job['payload']}")
+        return JOBS[job["kind"]](store, job["match_id"], job["payload"], say)
+
+
+def execute(store: Store, job: dict) -> None:
     try:
-        ref = sync.read_audio(str(store.segment_path(mid, cams[0], 0)))
-        for cam in cams[1:]:
-            res = sync.align(ref, sync.read_audio(str(store.segment_path(mid, cam, 0))), 16000)
-            if res["conf_start"] >= min_confidence and (res["conf_end"] is None or res["conf_end"] >= min_confidence):
-                offsets[cam] = {"offset": res["offset"], "drift": res["drift"]}
-            elif res["conf_start"] >= min_confidence:
-                offsets[cam] = res["offset_start"]
-            else:
-                log.warning("audio sync for %s not confident (%.1f); assuming 0 s", cam, res["conf_start"])
-    except Exception as e:   # no audio stream, ffmpeg missing, ...
-        log.warning("audio sync skipped: %s", e)
-    return offsets
-
-
-def _implicit_t0(store: Store, mid: str, cam: str, seq: int) -> float:
-    """Segments without an explicit start time follow the previous one back-to-back."""
-    if seq == 0:
-        return 0.0
-    prev = store.segment(mid, cam, seq - 1)
-    if not prev or prev["duration"] is None:
-        raise RuntimeError(f"segment {seq - 1} of {cam} not processed yet; send t0 explicitly")
-    prev_t0 = prev["t0"] if prev["t0"] is not None else _implicit_t0(store, mid, cam, seq - 1)
-    return prev_t0 + prev["duration"]
+        store.finish_job(job["id"], run_job(store, job))
+    except Exception as e:  # keep the worker alive; the error shows on the job and the match
+        log.error("job %s failed: %s", job["id"], traceback.format_exc())
+        with open(store.log_path(job["id"]), "a", encoding="utf-8") as f:
+            f.write(traceback.format_exc())
+        store.finish_job(job["id"], error=f"{type(e).__name__}: {e}")
 
 
 def drain(store: Store) -> int:
-    """Run queued jobs until none are left (used by tests and the single-threaded dev server)."""
+    """Run queued jobs until none are left (tests, single-threaded use)."""
     n = 0
     while (job := store.next_job()) is not None:
-        _execute(store, job); n += 1
+        execute(store, job)
+        n += 1
     return n
-
-
-def _execute(store: Store, job: dict) -> None:
-    try:
-        run_job(store, job)
-        store.finish_job(job["id"])
-    except Exception as e:  # keep the worker alive; surface the error on the match
-        log.error("job %s failed: %s", job["id"], traceback.format_exc())
-        store.finish_job(job["id"], f"{type(e).__name__}: {e}")
-        store.set_status(job["match_id"], "failed", f"{job['kind']}: {e}")
 
 
 class Worker(threading.Thread):
@@ -123,6 +87,7 @@ class Worker(threading.Thread):
         while not self.stopping:
             job = self.store.next_job()
             if job is None:
-                self.wake.wait(self.poll_s); self.wake.clear()
+                self.wake.wait(self.poll_s)
+                self.wake.clear()
                 continue
-            _execute(self.store, job)
+            execute(self.store, job)

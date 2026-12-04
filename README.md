@@ -30,7 +30,7 @@ futsal-analytics/
 │   ├── eval/            정답 만들기 (SAM 3 자동 라벨 정리)
 │   └── train.py, register.py, common.py   공통: 설정대로 학습, 모델 등록
 ├── service/             서비스
-│   ├── app/             개발용 분석 서버 (FastAPI). 아직 예전 경로를 씀 → 다음 단계에서 새 파이프라인으로
+│   ├── app/             분석 서버 (FastAPI): 영상 올리기·연결 → 보정 → 분석 → 결과. 명령줄과 같은 함수를 부름
 │   ├── app_server/      tracks.json 을 Playbook 앱 서버로 보내기
 │   ├── viewer/          2D 지도 뷰어 (재생, 꼬리, 선수 기록, 히트맵, 공)
 │   └── view.py          결과 하나를 뷰어로 열기 (python -m service.view)
@@ -94,6 +94,29 @@ python -m futsal.calib.auto_match <cam1.mp4> <cam2.mp4> --match <경기> --yes  
 ```
 
 결과는 `data/matches/<경기>/`에 생깁니다. 자동 보정이 안 되면 클릭 보정(`futsal.calib.calibrate`)을 씁니다 ([보정 문서](docs/calibration.md)).
+
+## 분석 서버
+
+명령줄과 같은 흐름(영상 → 보정 → 분석 → 결과)을 HTTP로 엽니다. 작업은 하나씩 차례로 돌고, 기록은 `FUTSAL_DATA/service/`에 남습니다.
+
+```bash
+uvicorn service.app.main:app --host 127.0.0.1 --port 8000          # 뷰어: http://127.0.0.1:8000/viewer/
+```
+
+```bash
+B=http://127.0.0.1:8000
+curl -X POST $B/api/matches -H 'content-type: application/json' -d '{"id": "1103"}'
+curl -X POST $B/api/matches/1103/videos/1/link -H 'content-type: application/json' -d '{"path": "/abs/cam1.mp4"}'   # 2도 같이
+curl -X POST $B/api/matches/1103/calibrate -H 'content-type: application/json' -d '{"approve": false}'   # 후보만
+#   GET $B/api/matches/1103/cameras/1/overlay 로 빨간 선이 흰 선 위에 있는지 보고
+curl -X POST $B/api/matches/1103/calibrate -H 'content-type: application/json' -d '{"approve": true}'    # 경기 전체 보정
+curl -X POST $B/api/matches/1103/analyze -H 'content-type: application/json' -d '{"start": 600, "duration": 180, "ball": true}'
+curl $B/api/matches/1103                                             # 상태, 보정, 결과, 작업
+```
+
+- 영상은 올리거나(`PATCH .../videos/{cam}?name=…`, 끊겨도 이어서 올림) 이 PC에 이미 있는 파일을 연결합니다. 올린 영상은 `FUTSAL_VIDEOS/<경기>/`, 보정은 `data/matches/<경기>/`, 결과는 `FUTSAL_RUNS/<경기>/`로 가서 명령줄로 만든 것과 섞여 쓰입니다.
+- 보정이 이미 있는 경기(예: 1103)는 영상만 연결하면 바로 분석할 수 있습니다.
+- API 전체는 `service/app/main.py` 맨 위에 있습니다. **로그인이 없으므로** 127.0.0.1이나 믿을 수 있는 망에만 엽니다.
 
 ## 모델 개발
 

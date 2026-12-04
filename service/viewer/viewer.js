@@ -35,7 +35,10 @@
     if (sel.value) loadTracks(`../api/matches/${sel.value}/tracks`);
   }
 
-  function statusKo(s) { return { created: "생성됨", uploading: "업로드 중", processing: "분석 중", done: "완료", failed: "실패" }[s] || s; }
+  function statusKo(s) {
+    return { created: "생성됨", uploading: "업로드 중", ready: "영상 준비됨", calibrating: "보정 중", needs_review: "보정 확인 필요",
+             calibrated: "보정 끝", analyzing: "분석 중", processing: "처리 중", done: "완료", failed: "실패" }[s] || s;
+  }
 
   async function loadTracks(url) {
     status("불러오는 중…");

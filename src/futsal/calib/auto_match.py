@@ -74,7 +74,7 @@ def video_size(path):
     size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
     cap.release()
     if min(size) <= 0:
-        raise SystemExit(f"영상을 열 수 없습니다: {path}")
+        raise ValueError(f"영상을 열 수 없습니다: {path}")
     return size
 
 
@@ -201,6 +201,132 @@ def _ask(question):
         return False
 
 
+def run(videos, match, *, approve=None, force=False, court=None, offset=None, no_sync=False, sync_only=False,
+        log=print) -> int:
+    """The whole command as a function (the analysis service calls it from a worker). `videos` [cam1, cam2] ("-" skips
+    a camera). `approve(n, overlay_jpg) -> bool` decides whether camera n's automatic candidate is tracked over the
+    whole match (None: approve all; returning False only proposes, and the next run reuses the proposal). Returns 0 when
+    everything asked for was done. ValueError for inputs that cannot work."""
+
+    out_dir = match_dir(match)
+    os.makedirs(out_dir, exist_ok=True)
+    spec = svc._parse_court(court)
+    state_path = os.path.join(out_dir, "auto_match.json")
+    state = {}
+    if os.path.exists(state_path):
+        with open(state_path, encoding="utf-8") as f:
+            state = json.load(f)
+
+    cams = []
+    for n, video in enumerate(videos, start=1):
+        if video == "-":
+            continue
+        if not os.path.exists(video):
+            raise ValueError(f"cam{n} 영상이 없습니다: {video}")
+        if os.path.exists(os.path.join(out_dir, f"calib_cam{n}.json")) and not (force or sync_only):
+            raise ValueError(f"{out_dir}에 이미 cam{n} 보정이 있습니다. 덮어쓰려면 --force (다른 경기면 --match를 확인)")
+        cams.append((n, os.path.abspath(video)))
+
+    # 1. 자동 인식 (이전 실행에서 승인만 안 한 세션은 다시 쓴다)
+    ready = []
+    for n, video in ([] if sync_only else cams):
+        prev = state.get(f"cam{n}", {})
+        view = None
+        if prev.get("video") == video and prev.get("session"):
+            try:
+                s = svc._load(prev["session"], SESSION_ROOT)
+                if s["state"] == "needs_review":
+                    view = svc._view(s)
+                    log(f"cam{n}: 이전 자동 인식 결과를 다시 씁니다 (세션 {prev['session']})")
+            except svc.SessionError:
+                view = None
+        if view is None:
+            log(f"cam{n}: 자동 코트 인식 중 ({os.path.basename(video)})")
+            view = svc.propose(video, n, spec, root=SESSION_ROOT, log=log)
+        state[f"cam{n}"] = {"video": video, "session": view["session"], "method": view.get("method"),
+                            "status": view.get("status")}
+        with open(state_path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(state, f, indent=1, ensure_ascii=False)
+        if view["state"] != "needs_review":
+            log(f"cam{n}: 자동 인식 실패 ({view.get('status')}, 방법 {view.get('method')}). "
+                  f"수동 보정: FUTSAL_MATCH={match} python calibrate.py 로 7클릭 후 track.py")
+            continue
+        overlay = os.path.join(out_dir, f"auto_overlay_cam{n}.jpg")
+        shutil.copyfile(view["overlay"], overlay)
+        log(f"cam{n}: 자동 후보 ({view.get('method')}, {view.get('votes')}/{view.get('windows')} 시점 일치, "
+              f"흰 선 일치율 {view.get('confidence'):.2f}) -> 확인: {overlay}")
+        ready.append((n, view["session"], overlay))
+
+    # 1-2. 두 카메라 시간 차 -> sync.json (추적 전에: 실패해도 보정은 계속한다)
+    sync_path = os.path.join(out_dir, "sync.json")
+    if len(cams) == 2 and not no_sync:
+        if os.path.exists(sync_path) and not (force or sync_only):
+            log(f"sync.json이 이미 있어 그대로 둡니다 ({sync_path}, 다시 재려면 --force)")
+        else:
+            videos = dict(cams)
+            try:
+                if offset is not None:
+                    offset, info = offset, {"method": "직접 지정 (auto_match.py --offset)"}
+                else:
+                    offset, info = measure_offset(videos[1], videos[2], log=log)
+                with open(sync_path, "w", encoding="utf-8", newline="\n") as f:
+                    json.dump(sync_record(videos, offset, info), f, indent=1, ensure_ascii=False)
+                extra = (f", 1분 구간 {info['n_used']}/{info['n_windows']}개 일치, 표준오차 {info['stderr_s']:.3f} s"
+                         if info.get("n_used") is not None and info.get("stderr_s") is not None else "")
+                log(f"두 카메라 시간 차: cam1 시각 = cam2 시각 {offset:+.3f} s{extra} -> {sync_path}")
+                if info.get("warning"):
+                    log(f"주의: {info['warning']}")
+            except (RuntimeError, subprocess.CalledProcessError, OSError) as e:
+                log(f"두 카메라 시간 차를 재지 못했습니다 ({e}). 나중에 --offset 초 로 다시 실행하거나 "
+                      "python -m futsal.sync 결과를 futsal.pipeline.analyze --offset에 넣으세요")
+
+    if sync_only:
+        return 0 if os.path.exists(sync_path) else 1
+
+    # 2. 승인
+    approved = []
+    for n, session_id, overlay in ready:
+        if approve is None or approve(n, overlay):
+            approved.append((n, session_id))
+        else:
+            log(f"cam{n}: 승인하지 않았습니다. 다시 실행하면 이 후보로 다시 묻고, 틀렸으면 calibrate.py로 수동 보정하세요")
+    if not approved:
+        return 1 if cams else 0
+
+    # 3. 경기 전체 추적 (카메라마다 다른 프로세스) -> out/<경기>/
+    log("경기 전체 추적 중 (CPU 카메라당 약 7~12분). 진행 기록: "
+          + ", ".join(os.path.join(out_dir, f"auto_track_cam{n}.log") for n, _ in approved))
+    with ProcessPoolExecutor(max_workers=len(approved)) as pool:
+        jobs = {n: pool.submit(_accept, sid, os.path.join(out_dir, f"auto_track_cam{n}.log")) for n, sid in approved}
+        failed = False
+        for n, job in jobs.items():
+            try:  # 한 카메라가 실패해도(추적이든 결과 저장이든) 다른 카메라 결과는 저장한다
+                with open(job.result(), encoding="utf-8") as f:
+                    result = json.load(f)
+                paths, n_pts = write_outputs(result, out_dir, n)
+            except Exception as e:
+                log(f"cam{n}: 추적 또는 결과 저장 실패: {e}")
+                failed = True
+                continue
+            segs = result["segments"]
+            lost = sum(s["t1"] - s["t0"] for s in segs if s["source"] == "unresolved")
+            end = segs[-1]["t1"] if segs else 0.0
+            state[f"cam{n}"].update(accepted=True, calib=os.path.basename(paths["calib"]))
+            log(f"cam{n}: 완료 -> {paths['calib']}, {paths['anchor']} (구간 {len(segs)}개, 코트를 못 찾은 시간 "
+                  f"{lost:.0f}s / {end:.0f}s, 먼 하프 {result.get('far_model', 'shared')}, "
+                  f"좌우 반전 {bool(result.get('mirror'))}, 가상 클릭 {n_pts}/7)")
+    with open(state_path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(state, f, indent=1, ensure_ascii=False)
+    if os.path.exists(sync_path):
+        log(f"팀 파이프라인: python -m futsal.pipeline.analyze --video <cam1> <cam2> ... (팀 저장소의 data/matches/{match}에 "
+              "있으면 보정과 시간 차를 sync.json에서 알아서 찾음, 다른 곳이면 --team-calib "
+              f"{out_dir} --offset 0 <offset_a_minus_b_s>)")
+    else:
+        log(f"팀 파이프라인: python -m futsal.pipeline.analyze --video <cam1> <cam2> --team-calib {out_dir} "
+              "--offset 0 <python -m futsal.sync 결과> ...")
+    return 1 if failed else 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="새 경기 영상 2개 -> 클릭 없는 경기 전체 캘리브레이션 (out/<경기>/)")
     p.add_argument("videos", nargs=2, metavar="VIDEO", help='cam1 영상, cam2 영상 ("-"는 그 카메라 건너뜀)')
@@ -212,124 +338,13 @@ def main(argv=None):
     p.add_argument("--no-sync", action="store_true", help="sync.json을 만들지 않는다")
     p.add_argument("--sync-only", action="store_true", help="보정은 하지 않고 두 카메라 시간 차(sync.json)만 잰다")
     a = p.parse_args(argv)
-
-    out_dir = match_dir(a.match)
-    os.makedirs(out_dir, exist_ok=True)
-    spec = svc._parse_court(a.court)
-    state_path = os.path.join(out_dir, "auto_match.json")
-    state = {}
-    if os.path.exists(state_path):
-        with open(state_path, encoding="utf-8") as f:
-            state = json.load(f)
-
-    cams = []
-    for n, video in enumerate(a.videos, start=1):
-        if video == "-":
-            continue
-        if not os.path.exists(video):
-            raise SystemExit(f"cam{n} 영상이 없습니다: {video}")
-        if os.path.exists(os.path.join(out_dir, f"calib_cam{n}.json")) and not (a.force or a.sync_only):
-            raise SystemExit(f"{out_dir}에 이미 cam{n} 보정이 있습니다. 덮어쓰려면 --force (다른 경기면 --match를 확인)")
-        cams.append((n, os.path.abspath(video)))
-
-    # 1. 자동 인식 (이전 실행에서 승인만 안 한 세션은 다시 쓴다)
-    ready = []
-    for n, video in ([] if a.sync_only else cams):
-        prev = state.get(f"cam{n}", {})
-        view = None
-        if prev.get("video") == video and prev.get("session"):
-            try:
-                s = svc._load(prev["session"], SESSION_ROOT)
-                if s["state"] == "needs_review":
-                    view = svc._view(s)
-                    print(f"cam{n}: 이전 자동 인식 결과를 다시 씁니다 (세션 {prev['session']})")
-            except svc.SessionError:
-                view = None
-        if view is None:
-            print(f"cam{n}: 자동 코트 인식 중 ({os.path.basename(video)})", flush=True)
-            view = svc.propose(video, n, spec, root=SESSION_ROOT, log=lambda m: print(m, flush=True))
-        state[f"cam{n}"] = {"video": video, "session": view["session"], "method": view.get("method"),
-                            "status": view.get("status")}
-        with open(state_path, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(state, f, indent=1, ensure_ascii=False)
-        if view["state"] != "needs_review":
-            print(f"cam{n}: 자동 인식 실패 ({view.get('status')}, 방법 {view.get('method')}). "
-                  f"수동 보정: FUTSAL_MATCH={a.match} python calibrate.py 로 7클릭 후 track.py", flush=True)
-            continue
-        overlay = os.path.join(out_dir, f"auto_overlay_cam{n}.jpg")
-        shutil.copyfile(view["overlay"], overlay)
-        print(f"cam{n}: 자동 후보 ({view.get('method')}, {view.get('votes')}/{view.get('windows')} 시점 일치, "
-              f"흰 선 일치율 {view.get('confidence'):.2f}) -> 확인: {overlay}", flush=True)
-        ready.append((n, view["session"], overlay))
-
-    # 1-2. 두 카메라 시간 차 -> sync.json (추적 전에: 실패해도 보정은 계속한다)
-    sync_path = os.path.join(out_dir, "sync.json")
-    if len(cams) == 2 and not a.no_sync:
-        if os.path.exists(sync_path) and not (a.force or a.sync_only):
-            print(f"sync.json이 이미 있어 그대로 둡니다 ({sync_path}, 다시 재려면 --force)")
-        else:
-            videos = dict(cams)
-            try:
-                if a.offset is not None:
-                    offset, info = a.offset, {"method": "직접 지정 (auto_match.py --offset)"}
-                else:
-                    offset, info = measure_offset(videos[1], videos[2], log=lambda m: print(m, flush=True))
-                with open(sync_path, "w", encoding="utf-8", newline="\n") as f:
-                    json.dump(sync_record(videos, offset, info), f, indent=1, ensure_ascii=False)
-                extra = (f", 1분 구간 {info['n_used']}/{info['n_windows']}개 일치, 표준오차 {info['stderr_s']:.3f} s"
-                         if info.get("n_used") is not None and info.get("stderr_s") is not None else "")
-                print(f"두 카메라 시간 차: cam1 시각 = cam2 시각 {offset:+.3f} s{extra} -> {sync_path}", flush=True)
-                if info.get("warning"):
-                    print(f"주의: {info['warning']}", flush=True)
-            except (RuntimeError, subprocess.CalledProcessError, OSError) as e:
-                print(f"두 카메라 시간 차를 재지 못했습니다 ({e}). 나중에 --offset 초 로 다시 실행하거나 "
-                      "python -m futsal.sync 결과를 futsal.pipeline.analyze --offset에 넣으세요", flush=True)
-
-    if a.sync_only:
-        return 0 if os.path.exists(sync_path) else 1
-
-    # 2. 승인
-    approved = []
-    for n, session_id, overlay in ready:
-        if a.yes or _ask(f"cam{n}: {overlay} 의 빨간 선이 코트 흰 선과 맞습니까? 승인하면 경기 전체를 추적합니다 [y/N] "):
-            approved.append((n, session_id))
-        else:
-            print(f"cam{n}: 승인하지 않았습니다. 다시 실행하면 이 후보로 다시 묻고, 틀렸으면 calibrate.py로 수동 보정하세요")
-    if not approved:
-        return 1 if cams else 0
-
-    # 3. 경기 전체 추적 (카메라마다 다른 프로세스) -> out/<경기>/
-    print("경기 전체 추적 중 (CPU 카메라당 약 7~12분). 진행 기록: "
-          + ", ".join(os.path.join(out_dir, f"auto_track_cam{n}.log") for n, _ in approved), flush=True)
-    with ProcessPoolExecutor(max_workers=len(approved)) as pool:
-        jobs = {n: pool.submit(_accept, sid, os.path.join(out_dir, f"auto_track_cam{n}.log")) for n, sid in approved}
-        failed = False
-        for n, job in jobs.items():
-            try:  # 한 카메라가 실패해도(추적이든 결과 저장이든) 다른 카메라 결과는 저장한다
-                with open(job.result(), encoding="utf-8") as f:
-                    result = json.load(f)
-                paths, n_pts = write_outputs(result, out_dir, n)
-            except Exception as e:
-                print(f"cam{n}: 추적 또는 결과 저장 실패: {e}", flush=True)
-                failed = True
-                continue
-            segs = result["segments"]
-            lost = sum(s["t1"] - s["t0"] for s in segs if s["source"] == "unresolved")
-            end = segs[-1]["t1"] if segs else 0.0
-            state[f"cam{n}"].update(accepted=True, calib=os.path.basename(paths["calib"]))
-            print(f"cam{n}: 완료 -> {paths['calib']}, {paths['anchor']} (구간 {len(segs)}개, 코트를 못 찾은 시간 "
-                  f"{lost:.0f}s / {end:.0f}s, 먼 하프 {result.get('far_model', 'shared')}, "
-                  f"좌우 반전 {bool(result.get('mirror'))}, 가상 클릭 {n_pts}/7)", flush=True)
-    with open(state_path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(state, f, indent=1, ensure_ascii=False)
-    if os.path.exists(sync_path):
-        print(f"팀 파이프라인: python -m futsal.pipeline.analyze --video <cam1> <cam2> ... (팀 저장소의 data/matches/{a.match}에 "
-              "있으면 보정과 시간 차를 sync.json에서 알아서 찾음, 다른 곳이면 --team-calib "
-              f"{out_dir} --offset 0 <offset_a_minus_b_s>)")
-    else:
-        print(f"팀 파이프라인: python -m futsal.pipeline.analyze --video <cam1> <cam2> --team-calib {out_dir} "
-              "--offset 0 <python -m futsal.sync 결과> ...")
-    return 1 if failed else 0
+    approve = None if a.yes else (lambda n, overlay: _ask(
+        f"cam{n}: {overlay} 의 빨간 선이 코트 흰 선과 맞습니까? 승인하면 경기 전체를 추적합니다 [y/N] "))
+    try:
+        return run(a.videos, a.match, approve=approve, force=a.force, court=a.court, offset=a.offset,
+                   no_sync=a.no_sync, sync_only=a.sync_only, log=lambda m: print(m, flush=True))
+    except ValueError as e:
+        raise SystemExit(str(e))
 
 
 if __name__ == "__main__":
