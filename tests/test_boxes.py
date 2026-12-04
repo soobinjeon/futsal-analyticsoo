@@ -1,5 +1,5 @@
 """Box-level tracking foundation: per-camera boxes on the frame grid, teams, cross-camera alignment, ReID storage.
-The research parity check on the cached match runs only with FUTSAL_RESEARCH_PARITY=1 (needs experiments/cache)."""
+The research parity check on the cached match runs only with FUTSAL_RESEARCH_PARITY=1 (needs research/cache)."""
 import json
 import os
 import sys
@@ -7,16 +7,15 @@ import sys
 import numpy as np
 import pytest
 
-from futsal.court import Court
-from futsal.homography import Calibration
-from futsal.pipeline import detect
-from futsal.pipeline.align import VALID_MARGIN_M, align_cameras, apply_alignment
-from futsal.pipeline.boxes import (CamBoxes, assign_teams, build_cam_boxes, cam_boxes_from_cache, cams_from_cache,
-                                   grid_frames)
-from futsal.pipeline.detect import Detection
+from futsal.geometry.court import Court
+from futsal.geometry.homography import Calibration
+from futsal.detect import person as detect
+from futsal.track.align import VALID_MARGIN_M, align_cameras, apply_alignment
+from futsal.track.boxes import CamBoxes, assign_teams, build_cam_boxes, cam_boxes_from_cache, cams_from_cache, grid_frames
+from futsal.detect.person import Detection
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(ROOT, "experiments", "cache")
+CACHE = os.path.join(ROOT, "research", "cache")
 COURT = Court()
 # a plausible side-on camera: 1920x1080 frame, whole pitch visible
 CAL = Calibration(np.linalg.inv(np.array([[40.0, 8.0, 160.0], [0.0, -25.0, 950.0], [0.0, 0.004, 1.0]])), 1.0)
@@ -265,9 +264,9 @@ def test_align_cameras_moves_both_cameras_to_the_midpoint():
 
 
 @pytest.mark.skipif(os.environ.get("FUTSAL_RESEARCH_PARITY") != "1" or not os.path.exists(os.path.join(CACHE, "meta.json")),
-                    reason="set FUTSAL_RESEARCH_PARITY=1 (needs experiments/cache)")
+                    reason="set FUTSAL_RESEARCH_PARITY=1 (needs research/cache)")
 def test_parity_with_the_research_harness():
-    sys.path.insert(0, os.path.join(ROOT, "experiments"))
+    sys.path.insert(0, os.path.join(ROOT, "research"))
     from harness import Data
     raw, aligned = Data(align=False), Data(align=True)
     cams, meta = cams_from_cache(CACHE, ROOT)

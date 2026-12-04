@@ -1,9 +1,10 @@
 import cv2
 import numpy as np
 
-from futsal import Court, camshift
-from futsal.camera import Camera, yaw_towards
-from futsal.homography import Calibration, calibration_at, framing
+from futsal import Court
+from futsal.calib import camshift
+from futsal.geometry.camera import Camera, yaw_towards
+from futsal.geometry.homography import Calibration, calibration_at, framing
 
 W, H, FPS = 640, 360, 20
 

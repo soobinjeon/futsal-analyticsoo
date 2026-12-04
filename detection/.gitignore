@@ -1,8 +1,0 @@
-venv/
-runs/
-*.mp4
-*.avi
-*.mov
-*.pt
-*.csv
-__pycache__/

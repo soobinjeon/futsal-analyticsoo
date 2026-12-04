@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from futsal.pipeline.ball_choice import choose
+from futsal.ball.choice import choose
 
 RATE = 10
 

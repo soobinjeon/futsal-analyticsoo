@@ -1,30 +1,53 @@
-﻿data/
-__pycache__/
+﻿__pycache__/
 *.pyc
 .pytest_cache/
 *.egg-info/
+.venv/
+venv/
 
-# 珥ъ쁺 ?곸긽쨌?먭? 寃곌낵????μ냼???щ━吏 ?딆쓬 (?먮낯? ?쒕씪?대툕 ?깆쑝濡?怨듭쑀)
+# 영상, 모델, 데이터셋, 실행 결과는 저장소 밖 FUTSAL_DATA (기본 ~/dataset/futsal) 에 둡니다 (docs/data.md)
 *.mp4
 *.MP4
 *.mov
 *.MOV
-check_report/
-labeling/
-datasets/
-runs/
-sync_check/
-
-# local tracking runs and experiment data (large; regenerate with the scripts)
-calib/
-trackview*/
+*.avi
 *.pt
-experiments/cache*/
-experiments/results/
-experiments/audit/
-experiments/videos/
-experiments/_*/
+*.ts
+*.onnx
+*.engine
+*.zip
+*:Zone.Identifier
 
+# 저장소 안에서 돌린 예전 결과 폴더 (지금은 FUTSAL_DATA/runs 로 감)
+/calib/
+/trackview*/
+/runs/
+/check_report/
+/labeling/
+/datasets/
+/sync_check/
 
+# 경기별 보정 (data/matches): JSON/CSV만 올림. 사진에는 사람이 찍혀 있음
+data/matches/**/*.jpg
+data/matches/**/*.png
+data/matches/sessions/
+data/matches/**/cache_autocal/
+data/matches/autocal_*.json
+data/matches/*/auto_track_cam*.log
+data/matches/*/auto_match.json
+data/matches/autotest*/
 
-experiments/full_match*/
+# 코트 모델 학습 (training/court): 경기 영상 프레임이 들어 있는 데이터셋과 미리보기
+training/court/dataset/
+training/court/preview/
+training/court/seg_dataset/
+training/court/seg_preview/
+training/court/runs/
+
+# 연구 스크립트의 캐시와 결과 (크고 다시 만들 수 있음)
+research/cache*/
+research/results/
+research/audit/
+research/videos/
+research/_*/
+research/full_match*/

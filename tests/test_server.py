@@ -6,10 +6,10 @@ pytest.importorskip("fastapi")              # the server extra (pip install -e "
 from fastapi.testclient import TestClient
 
 from futsal import Court
-from futsal.pipeline import detect
+from futsal.detect import person as detect
 from futsal.sim import layout, scenario, video
-from server.app import worker
-from server.app.main import create_app
+from service.app import worker
+from service.app.main import create_app
 
 COURT = Court(40, 20)
 SCALE = 0.5            # videos are rendered at 960x540

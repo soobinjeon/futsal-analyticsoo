@@ -11,11 +11,11 @@ through), a white player passing a yellow one, and cam1's tripod knocked half wa
 import numpy as np
 import pytest
 
-from futsal.court import Court
-from futsal.homography import Calibration
-from futsal.pipeline.detect import Detection
-from futsal.pipeline.run import build_tracks, guess_frame_wh, has_reid
-from futsal.tracks import TrackSet
+from futsal.geometry.court import Court
+from futsal.geometry.homography import Calibration
+from futsal.detect.person import Detection
+from futsal.track.run import build_tracks, guess_frame_wh, has_reid
+from futsal.analytics.tracks import TrackSet
 
 pytest.importorskip("scipy")
 
@@ -212,8 +212,9 @@ def test_trackview_runs_v2_with_reid_and_caches_it(tmp_path, monkeypatch):
 
     import cv2
 
-    from futsal import calibtool, trackview
-    from futsal.pipeline import detect
+    from futsal.calib import calibtool
+    from futsal.pipeline import trackview
+    from futsal.detect import person as detect
     from futsal.sim import video
     from test_trackview import SCALE, _setup, _taps
 
@@ -284,8 +285,8 @@ def test_trackview_runs_v2_with_reid_and_caches_it(tmp_path, monkeypatch):
 def test_alignment_is_not_extrapolated_off_the_pitch():
     """align.apply_alignment: the cubic correction is exact on the pitch + VALID_MARGIN_M and held at the zone's edge
     further out (an off-pitch box once went to 3e8 m), so it stays bounded and continuous."""
-    from futsal.pipeline import align
-    from futsal.pipeline.boxes import build_cam_boxes
+    from futsal.track import align
+    from futsal.track.boxes import build_cam_boxes
 
     far = [(5.0, 5.0), (40.0 + align.VALID_MARGIN_M, 10.0), (300.0, -200.0), (40.0 + align.VALID_MARGIN_M + 0.01, 10.0)]
     dets = [Detection(0, 0.0, *CAL1.to_image([xy])[0], 0.9, None, 80.0) for xy in far]

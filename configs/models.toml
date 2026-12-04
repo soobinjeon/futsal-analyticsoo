@@ -1,0 +1,45 @@
+# 파이프라인이 쓰는 모델 목록. file 은 FUTSAL_MODELS (기본 ~/dataset/futsal/models) 기준 경로입니다.
+# 새 모델을 학습하면 training/<영역>/ 에서 내보낸 파일을 그 폴더에 두고 여기 한 줄을 고칩니다.
+# 확인: python -m futsal.models
+#
+#   file      모델 파일 (FUTSAL_MODELS 기준)
+#   sha256    파일 체크섬 (python -m futsal.models 가 확인)
+#   fallback  파일이 없을 때 쓸 이름 (Ultralytics, boxmot 이 스스로 내려받는 모델)
+#   optional  없어도 되는 모델 (없으면 그 기능만 약한 방법으로 넘어감)
+#   source    어디서 왔나
+#   note      무엇인가
+
+[person]
+file = "person/yolo26x.pt"
+fallback = "yolo26x.pt"
+source = "Ultralytics (COCO 사전학습)"
+note = "사람 검출. 우리 영상으로 학습한 모델이 생기면 교체"
+
+[ball]
+file = "ball/ball_v3_s/best.pt"
+source = "팀 드라이브 1103 라벨링 + 새로운 학습모델/ball_model_v3/best.pt (2026-12-02, 차재혁)"
+note = "YOLO26s, 우리 영상 x5 + Roboflow 'Futsal Ball detection' v4 (David Carvalho, CC BY 4.0), 1280 학습 50에폭. 11/03 정답 2분: 추적 후 88.8% (imgsz 1920)"
+
+[ball_v1]
+file = "ball/ball_v1_s/best.pt"
+optional = true
+source = "팀 드라이브 phone_models/ball_best.pt (2026-11-24)"
+note = "v3 이전 공 모델 (11/03 정답 2분: 추적 후 86.4%, imgsz 1920). 비교용"
+
+[reid]
+file = "reid/osnet_ain_x1_0_msmt17.pt"
+fallback = "osnet_ain_x1_0_msmt17.pt"
+source = "boxmot (MSMT17 학습 OSNet-AIN), 팀 드라이브 phone_models 에도 있음"
+note = "선수 외형 특징 (추적 v2)"
+
+[court_seg]
+file = "court/seg_best.ts"
+optional = true
+source = "팀 드라이브 phone_models/seg_best.ts (training/court/train_court_seg_colab.ipynb 로 학습, 윤호근)"
+note = "코트 라인 분할 (TorchScript, 메타데이터 내장). 자동 보정(futsal.calib.auto_match)의 첫 방법"
+
+[court_keypoint]
+file = "court/keypoint_best.pt"
+optional = true
+source = "없음 (training/court/train_court_pose*.ipynb 로 학습)"
+note = "코트 키포인트 (YOLO pose). 없으면 자동 보정은 분할 모델과 기본 방법만 씀"

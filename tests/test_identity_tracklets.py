@@ -1,15 +1,15 @@
 """Box-level tracking foundation: identity blocks (pipeline.identity) and per-camera / cross-view tracklets
 (pipeline.tracklets) on small synthetic CamBoxes. The research parity check on the cached match runs only with
-FUTSAL_RESEARCH_PARITY=1 (it needs experiments/cache and takes ~30 s)."""
+FUTSAL_RESEARCH_PARITY=1 (it needs research/cache and takes ~30 s)."""
 import os
 
 import numpy as np
 import pytest
 
 from futsal import Court
-from futsal.homography import Calibration
-from futsal.pipeline import identity, tracklets
-from futsal.pipeline.boxes import CamBoxes, TrackPoint
+from futsal.geometry.homography import Calibration
+from futsal.track import identity, tracklets
+from futsal.track.boxes import CamBoxes, TrackPoint
 
 COURT = Court(40, 20)
 CAL = Calibration(np.diag([1 / 48, 1 / 54, 1.0]), 0.0)      # 1920 x 1080 px -> 40 x 20 m
@@ -191,12 +191,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 @pytest.mark.skipif(os.environ.get("FUTSAL_RESEARCH_PARITY") != "1"
-                    or not os.path.exists(os.path.join(ROOT, "experiments", "cache", "meta.json")),
-                    reason="set FUTSAL_RESEARCH_PARITY=1 (needs experiments/cache)")
+                    or not os.path.exists(os.path.join(ROOT, "research", "cache", "meta.json")),
+                    reason="set FUTSAL_RESEARCH_PARITY=1 (needs research/cache)")
 def test_build_tracklets_matches_research_xview(monkeypatch):
     import copy
     import sys
-    sys.path.insert(0, os.path.join(ROOT, "experiments"))
+    sys.path.insert(0, os.path.join(ROOT, "research"))
     import xview
     from harness import Data
     monkeypatch.setenv("FUTSAL_LEGACY_GRID", "1")      # research per-camera code also walks off-grid boxes: compare

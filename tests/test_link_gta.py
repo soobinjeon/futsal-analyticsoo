@@ -5,7 +5,7 @@ Synthetic scenes, no video, no GPU, no boxmot (the BoostTrack proposal test skip
   * hand-made micro scenes for the hard constraints: a team change on one path, a chain of one-frame debris, one
     player's two camera views as separate tracklets;
   * the two-camera end-to-end scene of test_pipeline_v2 for the v2gta wiring.
-The research parity check (final_b2 on experiments/cache) is opt-in: FUTSAL_RESEARCH_PARITY=1 (~1 min).
+The research parity check (final_b2 on research/cache) is opt-in: FUTSAL_RESEARCH_PARITY=1 (~1 min).
 """
 import os
 import sys
@@ -16,16 +16,16 @@ import pytest
 
 pytest.importorskip("scipy")
 
-from futsal.pipeline import link_gta as lg
-from futsal.pipeline import sources
-from futsal.pipeline.boxes import TrackPoint, build_cam_boxes
-from futsal.pipeline.detect import Detection
-from futsal.pipeline.identity import clean_masks, team_vote
-from futsal.pipeline.run import IDS, LINKERS, build_tracks
+from futsal.track import link_gta as lg
+from futsal.track import sources
+from futsal.track.boxes import TrackPoint, build_cam_boxes
+from futsal.detect.person import Detection
+from futsal.track.identity import clean_masks, team_vote
+from futsal.track.run import IDS, LINKERS, build_tracks
 from test_link_closed import CAL, COURT, N_PEOPLE, RATE, box_of, boxes, pair_f1, people, scene
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(ROOT, "experiments", "cache")
+CACHE = os.path.join(ROOT, "research", "cache")
 
 
 def check_identities(out, inputs):
@@ -306,9 +306,9 @@ def _v2_scene():
 
 
 def test_relink_source_partitions_the_boxes():
-    from futsal.pipeline.align import align_cameras
-    from futsal.pipeline.boxes import assign_teams
-    from futsal.pipeline.run import clock, guess_frame_wh
+    from futsal.track.align import align_cameras
+    from futsal.track.boxes import assign_teams
+    from futsal.track.run import clock, guess_frame_wh
     dets, cals, sync, court, rate = _v2_scene()
     cams = {}
     for cam, d in dets.items():
@@ -329,8 +329,8 @@ def test_relink_source_partitions_the_boxes():
 
 @pytest.mark.skipif(not sources.have_boxmot(), reason="BoostTrack proposals need boxmot")
 def test_relink_source_with_boosttrack_proposals():
-    from futsal.pipeline.boxes import assign_teams
-    from futsal.pipeline.run import clock, guess_frame_wh
+    from futsal.track.boxes import assign_teams
+    from futsal.track.run import clock, guess_frame_wh
     dets, cals, sync, court, rate = _v2_scene()
     cams = {}
     for cam, d in dets.items():
@@ -377,9 +377,9 @@ def test_build_tracks_v2gta_end_to_end():
 
 def test_trackview_accepts_v2gta(tmp_path, monkeypatch):
     """--ids v2gta parses, asks for the ReID embedder like v2 and reaches trackview.run with ids='v2gta'. The pipeline's
-    calibration is HOGEUN's (calibration/out/<match>, only read) and its detector ours (YOLO26x, conf 0.1 for v2gta)."""
-    from futsal import trackview
-    from futsal.pipeline import reid
+    calibration is HOGEUN's (data/matches/<match>, only read) and its detector ours (YOLO26x, conf 0.1 for v2gta)."""
+    from futsal.pipeline import trackview
+    from futsal.detect import reid
     seen = {}
     monkeypatch.setattr(reid, "reid_embedder", lambda: "embedder")
     monkeypatch.setattr(trackview, "run", lambda *a, **kw: seen.update(kw) or {
@@ -389,9 +389,9 @@ def test_trackview_accepts_v2gta(tmp_path, monkeypatch):
     assert seen["det_tag"] == "yolo26x.pt@1280/0.1"
     assert seen["summary"]["detection"]["conf"] == 0.1
     cal = seen["summary"]["calibration"]["cam1"]
-    assert cal["file"] == "calibration/out/1008/H_cam1_refined.json" and cal["t_sec"] == 60.0      # unknown video: 10/8
+    assert cal["file"] == "data/matches/1008/H_cam1_refined.json" and cal["t_sec"] == 60.0      # unknown video: 10/8
     assert cal["timeline"] == [{"from_s": 0.0, "shift_px": [0.0, 0.0]}]        # a.mp4 is no 10/8 video: no knocks
-    with pytest.raises(SystemExit):                                           # calibration/ is 40x20 only
+    with pytest.raises(SystemExit):                                           # futsal/calib/ is 40x20 only
         trackview.main(["--video", "a.mp4", "--start", "0", "--court", "38x18", "--out", str(tmp_path)])
 
 
@@ -401,19 +401,19 @@ def test_trackview_accepts_v2gta(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.environ.get("FUTSAL_RESEARCH_PARITY") != "1"
                     or not os.path.exists(os.path.join(CACHE, "meta.json"))
-                    or not os.path.exists(os.path.join(ROOT, "experiments", "results", "final_b2.json"))
+                    or not os.path.exists(os.path.join(ROOT, "research", "results", "final_b2.json"))
                     or not sources.have_boxmot(),
-                    reason="set FUTSAL_RESEARCH_PARITY=1 (needs experiments/cache, results/final_b2.json, boxmot)")
+                    reason="set FUTSAL_RESEARCH_PARITY=1 (needs research/cache, results/final_b2.json, boxmot)")
 def test_link_tracklets_reproduces_research_final_b2(monkeypatch):
     """cache -> CamBoxes -> align_cameras -> relink_source (BoostTrack proposals) -> link_tracklets (strict debris,
-    cam2 top exemption) gives experiments/results/final_b2.json: same boxes per identity in the same order, same
+    cam2 top exemption) gives research/results/final_b2.json: same boxes per identity in the same order, same
     frames, positions within the file's 3-decimal rounding. Teams from the research yellow-bib rule (Y -> A,
     N -> B); the switches the research code did not have are off (pair_views team override, team_vote camera
     conflict)."""
-    sys.path.insert(0, os.path.join(ROOT, "experiments"))
+    sys.path.insert(0, os.path.join(ROOT, "research"))
     from harness import Data, load_tracks
-    from futsal.pipeline.align import align_cameras
-    from futsal.pipeline.boxes import cams_from_cache
+    from futsal.track.align import align_cameras
+    from futsal.track.boxes import cams_from_cache
     monkeypatch.setenv("FUTSAL_LEGACY_GRID", "1")              # the stored result was made with the old grid rule
     data = Data()
     cams, meta = cams_from_cache(CACHE, ROOT, legacy_grid=True)
@@ -426,7 +426,7 @@ def test_link_tracklets_reproduces_research_final_b2(monkeypatch):
     st = lg.GtaStats()
     out = lg.link_tracklets(T, cams, rate, replace(lg.GtaParams(), team_camera_conflict=False),
                             border_exempt={"cam2": ("top",)}, stats=st)
-    ref = load_tracks(os.path.join(ROOT, "experiments", "results", "final_b2.json"))
+    ref = load_tracks(os.path.join(ROOT, "research", "results", "final_b2.json"))
     key = lambda t: frozenset((k, cb) for k, p in t.items() for cb in p.boxes)
     assert [key(t) for t in out] == [key(t) for t in ref]
     for t, r in zip(out, ref):

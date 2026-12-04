@@ -5,9 +5,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..court import Court
-from ..homography import metres_per_pixel
-from .layout import TRIPOD_HEIGHT, Layout
+from futsal.geometry.court import Court
+from futsal.geometry.homography import metres_per_pixel
+from futsal.sim.layout import TRIPOD_HEIGHT, Layout
 
 BOTH, ONLY_FIRST, ONLY_SECOND, BLIND = 0, 1, 2, 3
 

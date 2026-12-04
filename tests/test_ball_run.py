@@ -1,15 +1,13 @@
-"""trackview --ball-model: 차재혁's ball_tracking/ scripts run as they are (futsal.pipeline.ball_run)."""
+"""trackview --ball-model: the ball chain on each whole video (futsal.ball.run)."""
 import csv
 import os
-import sys
-import textwrap
 
 import cv2
 import numpy as np
 import pytest
 
-from futsal import trackview
-from futsal.pipeline import ball_run
+from futsal.pipeline import trackview
+from futsal.ball import run as ball_run
 
 
 def test_retime_uses_the_frame_ultralytics_read():
@@ -22,32 +20,37 @@ def test_retime_uses_the_frame_ultralytics_read():
     assert ball_run.stride_for(60.02) == 2 and ball_run.stride_for(30.0) == 1
 
 
-def test_his_chain_runs_once_per_video_and_is_re_timed(tmp_path, monkeypatch):
-    """Stand-ins for his five scripts (same arguments, same CSV columns) in a stand-in ball_tracking/: detection at
-    1280 and 1920, merge, the static filter for cam2 only, the Kalman track; the track comes back on frame timestamps;
-    a second call reads the cache and runs nothing."""
-    bt = tmp_path / "ball_tracking"
-    bt.mkdir()
-    log = tmp_path / "log.txt"
-    head = f"import csv, sys\nopen(r'{log}', 'a').write(__file__.split('\\\\')[-1].split('/')[-1] + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
-    (bt / "detect_video2.py").write_text(head + textwrap.dedent("""
-        video, out, off, stride = sys.argv[1], sys.argv[2], float(sys.argv[3]), int(sys.argv[4])
+def test_chain_runs_once_per_video_and_is_re_timed(tmp_path, monkeypatch):
+    """Stand-ins for the four steps (same arguments, same CSV columns): detection at 1280 and 1920, merge, the static
+    filter for cam2 only, the Kalman track; the track comes back on frame timestamps; a second call reads the cache
+    and runs nothing; a change in a step's code runs the chain again."""
+    ran = []
+
+    def fake_detect(video, out, offset_s=0.0, stride=1, imgsz=1280, weights="ball", **kw):
+        ran.append(("detect", offset_s, stride, imgsz))
         with open(out, "w", newline="") as f:
-            w = csv.writer(f); w.writerow(["t", "x1", "y1", "x2", "y2", "conf"])
+            w = csv.writer(f)
+            w.writerow(["t", "x1", "y1", "x2", "y2", "conf"])
             for i in range(5):
-                w.writerow([round(off + i * stride / 30.0, 4), 10, 10, 20, 20, 0.9])
-    """))
-    for name in ("merge_raw.py", "filter_static.py", "track_ball.py"):
-        (bt / name).write_text(head + textwrap.dedent("""
-            rows = list(csv.DictReader(open(sys.argv[1])))
-            track = sys.argv[0].endswith("track_ball.py")
-            with open(sys.argv[-1], "w", newline="") as f:
-                cols = ["t", "status", "x1", "y1", "x2", "y2", "conf", "track_id"] if track else ["t", "x1", "y1", "x2", "y2", "conf"]
-                w = csv.DictWriter(f, fieldnames=cols); w.writeheader()
+                w.writerow([round(offset_s + i * stride / 30.0, 4), 10, 10, 20, 20, 0.9])
+
+    def copier(name, track=False):
+        def step(*args, **kw):
+            ran.append((name,))
+            with open(args[0], newline="") as f:
+                rows = list(csv.DictReader(f))
+            cols = ["t", "status", "x1", "y1", "x2", "y2", "conf", "track_id"] if track else ["t", "x1", "y1", "x2", "y2", "conf"]
+            with open(args[-1], "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=cols)
+                w.writeheader()
                 for r in rows:
                     w.writerow({**r, "status": "detected", "track_id": 1} if track else r)
-        """))
-    monkeypatch.setattr(ball_run, "BALL_TRACKING", bt)
+        return step
+
+    monkeypatch.setattr(ball_run.detect, "detect_video", fake_detect)
+    monkeypatch.setattr(ball_run.merge, "merge", copier("merge"))
+    monkeypatch.setattr(ball_run.static, "filter_static", copier("static"))
+    monkeypatch.setattr(ball_run.kalman, "track_ball", copier("kalman", track=True))
     video = str(tmp_path / "cam2.mp4")
     vw = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"mp4v"), 30.0, (64, 48))
     for _ in range(12):
@@ -56,20 +59,21 @@ def test_his_chain_runs_once_per_video_and_is_re_timed(tmp_path, monkeypatch):
     model = tmp_path / "best.pt"
     model.write_bytes(b"weights")
     out = ball_run.ball_track_csv(video, "cam2", str(model), str(tmp_path / "out"))
-    ran = log.read_text().split("\n")
-    assert [r.split()[0] for r in ran if r] == ["detect_video2.py", "detect_video2.py", "merge_raw.py",
-                                                  "filter_static.py", "track_ball.py"]
-    assert ran[0].split()[3:6] == ["0", "1", "1280"] and ran[1].split()[5] == "1920"
+    assert [r[0] for r in ran] == ["detect", "detect", "merge", "static", "kalman"]
+    assert ran[0][1:] == (0.0, 1, 1280) and ran[1][3] == 1920
     with open(out, newline="") as f:
         t = [float(r["t"]) for r in csv.DictReader(f)]
     pts = ball_run.frame_times(video)
     assert np.allclose(t, pts[:5], atol=1e-4)                    # stride 1 at 30 fps: frames 0..4
-    log.write_text("")
+    ran.clear()
     assert ball_run.ball_track_csv(video, "cam2", str(model), str(tmp_path / "out")) == out
-    assert log.read_text() == ""                                 # cached: nothing ran
-    (bt / "track_ball.py").write_text((bt / "track_ball.py").read_text() + "\n# tuned\n")
+    assert ran == []                                             # cached: nothing ran
+    monkeypatch.setattr(ball_run, "STEPS", ball_run.STEPS[:-1] + (ball_run,))     # a step's code changed
     ball_run.ball_track_csv(video, "cam2", str(model), str(tmp_path / "out"))
-    assert "track_ball.py" in log.read_text()                    # his script changed: run again
+    assert ("kalman",) in ran
+    ran.clear()
+    ball_run.ball_track_csv(video, "cam1", str(model), str(tmp_path / "out"))
+    assert ("static",) not in ran                                # the static filter is for cam2 only
 
 
 def test_offsets_come_from_sync_json_for_known_matches(monkeypatch, tmp_path, capsys):
@@ -81,7 +85,7 @@ def test_offsets_come_from_sync_json_for_known_matches(monkeypatch, tmp_path, ca
     assert trackview.sync_offsets(["20261008_170919.mp4", "20261008_171122_sync.mp4"]) == [0.0, 145.3047]
     assert trackview.sync_offsets(["a.mp4", "b.mp4"]) is None
     assert trackview.sync_offsets(["20261008_171122.mp4", "20261008_170919.mp4"]) is None
-    from futsal.pipeline import reid
+    from futsal.detect import reid
     seen = {}
     monkeypatch.setattr(reid, "reid_embedder", lambda: "embedder")
     monkeypatch.setattr(trackview, "run", lambda *a, **kw: seen.update(offsets=a[2]) or {

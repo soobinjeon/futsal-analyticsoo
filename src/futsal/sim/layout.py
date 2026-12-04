@@ -5,8 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..camera import Camera, yaw_towards
-from ..court import Court
+from futsal.geometry.camera import Camera, yaw_towards
+from futsal.geometry.court import Court
 
 # 16:9 video horizontal FOV of the 1x lens, computed from 35 mm-equivalent focal lengths (see docs/simulation.md)
 HFOV_NARROW = 67.3      # 26 mm: iPhone 16 / 16e / 17
@@ -47,7 +47,7 @@ def diagonal(court: Court, twist_deg: float = 0.0, offset: float = CAMERA_OFFSET
 def safe_twist(court: Court, hfov: float = HFOV_NARROW, step: float = 0.5, max_twist: float = 10.0) -> float:
     """Largest twist that still leaves no blind area for a phone with `hfov` (the app shows where the other
     phone must appear on screen). Coverage is not monotonic in the twist, so stop at the first blind spot."""
-    from .coverage import analyse
+    from futsal.sim.coverage import analyse
     best = 0.0
     for t in np.arange(0.0, max_twist + 1e-9, step):
         if analyse(court, diagonal(court, t), hfov, cell=0.25).blind_m2 > 0:

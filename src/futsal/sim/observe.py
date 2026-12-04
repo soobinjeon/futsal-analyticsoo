@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..court import Court
-from ..fusion import Observation, inverse_variance_mean
-from ..homography import Calibration, calibrate
-from ..tracks import PlayerTrack, TrackSet
-from .layout import Layout
+from futsal.geometry.court import Court
+from futsal.track.fusion import Observation, inverse_variance_mean
+from futsal.geometry.homography import Calibration, calibrate
+from futsal.analytics.tracks import PlayerTrack, TrackSet
+from futsal.sim.layout import Layout
 
 
 def tap_keypoints(cam, court: Court, click_px: float, rng) -> dict[str, tuple[float, float]]:

@@ -3,7 +3,7 @@
 Synthetic scene: one camera over a 40 x 20 m pitch, 5 v 5 players moving smoothly around their own areas (never
 closer than ~3 m), each with its own ReID look, chopped into pure tracklets of 2-8 s with short gaps plus a few
 sub-second pieces, the way the conservative builder leaves them. One team-A player is substituted half way.
-The research parity check (final_d on experiments/cache) is opt-in: FUTSAL_RESEARCH_PARITY=1.
+The research parity check (final_d on research/cache) is opt-in: FUTSAL_RESEARCH_PARITY=1.
 """
 import os
 import sys
@@ -13,15 +13,15 @@ import pytest
 
 pytest.importorskip("scipy")
 
-from futsal.court import Court
-from futsal.homography import Calibration
-from futsal.pipeline import link_closed as lc
-from futsal.pipeline.boxes import TrackPoint, build_cam_boxes
-from futsal.pipeline.detect import Detection
-from futsal.pipeline.refine import RefineParams, refine_positions, rts_smooth
+from futsal.geometry.court import Court
+from futsal.geometry.homography import Calibration
+from futsal.track import link_closed as lc
+from futsal.track.boxes import TrackPoint, build_cam_boxes
+from futsal.detect.person import Detection
+from futsal.track.refine import RefineParams, refine_positions, rts_smooth
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(ROOT, "experiments", "cache")
+CACHE = os.path.join(ROOT, "research", "cache")
 COURT = Court()
 RATE = 10.0
 N = 600                                    # 60 s
@@ -296,17 +296,17 @@ def test_rts_smooth_edge_cases():
 
 @pytest.mark.skipif(os.environ.get("FUTSAL_RESEARCH_PARITY") != "1"
                     or not os.path.exists(os.path.join(CACHE, "meta.json"))
-                    or not os.path.exists(os.path.join(ROOT, "experiments", "results", "final_d.json")),
-                    reason="set FUTSAL_RESEARCH_PARITY=1 (needs experiments/cache and results/final_d.json)")
+                    or not os.path.exists(os.path.join(ROOT, "research", "results", "final_d.json")),
+                    reason="set FUTSAL_RESEARCH_PARITY=1 (needs research/cache and results/final_d.json)")
 def test_assign_identities_reproduces_research_final_d(monkeypatch):
     """cache -> CamBoxes -> align_cameras -> build_tracklets -> assign_identities (cam2 top exemption) gives
-    experiments/results/final_d.json: same boxes per identity, positions within the file's 3-decimal rounding.
+    research/results/final_d.json: same boxes per identity, positions within the file's 3-decimal rounding.
     Teams from the research yellow-bib rule (Y -> A, N -> B), as in the build_tracklets parity test."""
-    sys.path.insert(0, os.path.join(ROOT, "experiments"))
+    sys.path.insert(0, os.path.join(ROOT, "research"))
     from harness import Data, load_tracks
-    from futsal.pipeline.align import align_cameras
-    from futsal.pipeline.boxes import cams_from_cache
-    from futsal.pipeline.tracklets import build_tracklets
+    from futsal.track.align import align_cameras
+    from futsal.track.boxes import cams_from_cache
+    from futsal.track.tracklets import build_tracklets
     monkeypatch.setenv("FUTSAL_LEGACY_GRID", "1")              # the stored result was made with the old grid rule
     data = Data()
     cams, meta = cams_from_cache(CACHE, ROOT, legacy_grid=True)
@@ -317,7 +317,7 @@ def test_assign_identities_reproduces_research_final_d(monkeypatch):
     T = build_tracklets(cams, rate=float(meta["rate"]), frames=range(data.n), team_override_sim=None)
     out = lc.assign_identities(T, cams, float(meta["rate"]), lc.ClosedParams(team_camera_conflict=False),
                                border_exempt={"cam2": ("top",)})
-    ref = load_tracks(os.path.join(ROOT, "experiments", "results", "final_d.json"))
+    ref = load_tracks(os.path.join(ROOT, "research", "results", "final_d.json"))
     key = lambda t: frozenset((k, cb) for k, p in t.items() for cb in p.boxes)
     assert [key(t) for t in out] == [key(t) for t in ref]
     for t, r in zip(out, ref):

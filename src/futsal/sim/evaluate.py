@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..tracks import TrackSet
+from futsal.analytics.tracks import TrackSet
 
 
 def _hungarian(cost: np.ndarray) -> list[tuple[int, int]]:
