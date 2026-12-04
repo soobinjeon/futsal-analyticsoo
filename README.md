@@ -55,7 +55,7 @@ futsal-analytics/
 python -m venv .venv && source .venv/bin/activate
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128   # GPU용 torch 먼저
 pip install -e ".[vision,reid,calib,service,dev]"
-pip install --no-deps boxmot                                                        # ReID (이유는 pyproject.toml)
+pip install --no-deps "boxmot==12.0.2"                                              # ReID (이유는 pyproject.toml. 26.x 는 모듈 구조가 달라 안 됨)
 python -m futsal.models                                                             # 모델 파일이 있는지 확인
 ```
 
