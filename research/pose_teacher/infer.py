@@ -168,7 +168,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if name.startswith("student:"):                                # student:<weights>, files named "student-<run>"
         weights = Path(name.split(":", 1)[1]).expanduser()
-        name = "student-" + (weights.parents[1].name if weights.parent.name == "weights" else weights.stem)
+        name = "student-" + (weights.parents[1].name if weights.parent.name == "weights" else weights.stem).replace("_", "-")
         model = Student(str(weights))
     else:
         model = MODELS[name]()
