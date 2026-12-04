@@ -249,18 +249,18 @@ def sources(tl):
 
 
 def test_trackview_takes_hogeuns_whole_match_file_for_his_videos(tmp_path, capsys):
-    """trackview.load_team_calibration: a video of a calibrated match (original or start-aligned copy, 10/8 or 11/3)
+    """match.load_team_calibration: a video of a calibrated match (original or start-aligned copy, 10/8 or 11/3)
     gets HOGEUN's whole-match file on its own clock, without knocks (he followed the camera). A folder with only a
     single-frame file keeps the knocks relative to its frame (t_sec): other knocks when it was clicked on another
     frame. An unknown video gets the single-frame 10/8 calibration as it is, with notices."""
-    from futsal.pipeline import trackview
+    from futsal.pipeline import match
     video = r"C:\videos\20261008_170919.mp4"
-    tl = trackview.load_team_calibration(1, video)
+    tl = match.load_team_calibration(1, video)
     assert sources(tl) == sources(team_timeline(1, TEAM, CUT_1008[1]))
     assert sources(tl)[:2] == [(0.0, "before", False), (CUT_1008[1], "tracked", True)]
-    copy = trackview.load_team_calibration(2, r"D:\footsal\synced_20261008\20261008_171122_sync.mp4")
+    copy = match.load_team_calibration(2, r"D:\footsal\synced_20261008\20261008_171122_sync.mp4")
     assert sources(copy) == sources(team_timeline(2, TEAM, 0.0)) and copy[0][0] == 0.0 and copy[0][1].resolved
-    t1103 = trackview.load_team_calibration(1, r"D:\footsal\synced\20261103_165422_sync.mp4")
+    t1103 = match.load_team_calibration(1, r"D:\footsal\synced\20261103_165422_sync.mp4")
     assert sources(t1103) == sources(team_timeline(1, TEAM_1103, 0.0))
     assert t1103[0][1].team["video"].endswith("20261103_165422_sync-001.mp4")
     d = team_json(1, "_refined")
@@ -270,22 +270,22 @@ def test_trackview_takes_hogeuns_whole_match_file_for_his_videos(tmp_path, capsy
                                 ("camera1.mp4", 600.0, after)):     # camera1.mp4: his pre-11/11 file, original clock
         d.update(video=clicked, t_sec=at)
         (tmp_path / "H_cam1_refined.json").write_text(json.dumps(d), encoding="utf-8")
-        tl = trackview.load_team_calibration(1, video, out_dir=str(tmp_path))
+        tl = match.load_team_calibration(1, video, out_dir=str(tmp_path))
         assert [(t, c.shift) for t, c in tl] == knocks
     for clicked, at in (("camera1.mp4", 165.0), (copy, 20.0)):      # 20 s of the copy = 165.3 s of the original
         d.update(video=clicked, t_sec=at)
         (tmp_path / "H_cam1_refined.json").write_text(json.dumps(d), encoding="utf-8")
         capsys.readouterr()
-        trackview.load_team_calibration(1, video, out_dir=str(tmp_path))
+        match.load_team_calibration(1, video, out_dir=str(tmp_path))
         assert "주의" in capsys.readouterr().out                  # clicked while the camera was shaking
     only_anchor = tmp_path / "1103"                 # 11/3 without its whole-match file: his anchor of the same camera
     only_anchor.mkdir()
     with open(os.path.join(TEAM_1103, "H_cam1_refined.json"), encoding="utf-8") as f:
         (only_anchor / "H_cam1_refined.json").write_text(f.read(), encoding="utf-8")
     capsys.readouterr()
-    trackview.load_team_calibration(1, r"D:\footsal\20261103_165422.mp4", out_dir=str(only_anchor))
+    match.load_team_calibration(1, r"D:\footsal\20261103_165422.mp4", out_dir=str(only_anchor))
     assert "찍은 것" not in capsys.readouterr().out                # no "re-click on your video" for the same camera
-    cal = trackview.load_team_calibration(1, r"D:\x\match2_cam1.mp4")       # no calibrated match: say so
+    cal = match.load_team_calibration(1, r"D:\x\match2_cam1.mp4")       # no calibrated match: say so
     out = capsys.readouterr().out
     assert isinstance(cal, NearFarCalibration) and "그대로였다고" in out and "20261008_170919_sync.mp4 영상에서 찍은 것" in out
 
@@ -293,11 +293,12 @@ def test_trackview_takes_hogeuns_whole_match_file_for_his_videos(tmp_path, capsy
 def test_trackview_refuses_videos_in_the_wrong_order_or_with_missing_offsets(tmp_path):
     """cam2's 10/8 video in cam1's place would get cam1's calibration with cam2's knocks; an --offset or --drift
     list shorter than --video would leave a camera at 0 s without a word. Both stop before anything runs."""
-    from futsal.pipeline import trackview
+    from futsal.pipeline import analyze
+    from futsal.pipeline import match
     with pytest.raises(ValueError, match="cam2"):
-        trackview.load_team_calibration(1, r"C:\videos\20261008_171122.mp4")
+        match.load_team_calibration(1, r"C:\videos\20261008_171122.mp4")
     with pytest.raises(ValueError, match="1103 경기 cam1"):
-        trackview.load_team_calibration(2, r"D:\footsal\synced\20261103_165422_sync.mp4")
+        match.load_team_calibration(2, r"D:\footsal\synced\20261103_165422_sync.mp4")
     run = ["--start", "0", "--out", str(tmp_path / "o")]
     for args in (["--video", r"C:\v\20261008_171122.mp4", r"C:\v\20261008_170919.mp4"],
                  ["--video", "a.mp4", "b.mp4", "--offset", "124.27"],
@@ -305,7 +306,7 @@ def test_trackview_refuses_videos_in_the_wrong_order_or_with_missing_offsets(tmp
                  ["--video", "a.mp4", "--duration", "0"],
                  ["--video", "a.mp4", "b.mp4", "--team-calib", str(tmp_path)]):          # no H_cam1.json there
         with pytest.raises(SystemExit):
-            trackview.main(args + run)
+            analyze.main(args + run)
 
 
 def test_renamed_copy_of_a_test_video_is_found_by_frame_count(tmp_path, monkeypatch):
@@ -333,17 +334,17 @@ def test_renamed_copy_of_a_test_video_is_found_by_frame_count(tmp_path, monkeypa
 
 def test_summary_names_the_calibration_actually_used():
     """trackview's summary.json record: HOGEUN's file, its frame and knocks, or a tapped calib.json after switching back."""
-    from futsal.pipeline import trackview
-    rec = trackview.calibration_record(1, trackview.load_team_calibration(1, r"C:\videos\20261008_170919.mp4"), TEAM)
+    from futsal.pipeline import match
+    rec = match.calibration_record(1, match.load_team_calibration(1, r"C:\videos\20261008_170919.mp4"), TEAM)
     assert rec["file"] == "data/matches/1008/calib_cam1.json" and rec["t_sec"] == 60.0
     assert rec["video"] == "20261008_170919_sync.mp4"                 # HOGEUN's clock; ours is the original's
     assert [(r["from_s"], r["source"], r["resolved"]) for r in rec["timeline"][:2]] == \
         [(0.0, "before", False), (round(CUT_1008[1], 3), "tracked", True)]
-    rec = trackview.calibration_record(1, load_team(1, TEAM), TEAM)
+    rec = match.calibration_record(1, load_team(1, TEAM), TEAM)
     assert rec == {"file": "data/matches/1008/H_cam1_refined.json", "video": "20261008_170919_sync.mp4", "t_sec": 60.0,
                    "timeline": [{"from_s": 0.0, "shift_px": [0.0, 0.0]}]}
     tapped = knock_timeline(Calibration(np.eye(3), 1.0), [(0.0, (41.0, 19.0)), (159.9, (0.0, 0.0))])
-    rec = trackview.calibration_record(1, tapped, TEAM, os.path.join(ROOT, "calib", "cam1", "calib.json"))
+    rec = match.calibration_record(1, tapped, TEAM, os.path.join(ROOT, "calib", "cam1", "calib.json"))
     assert rec == {"file": "calib/cam1/calib.json", "timeline": [{"from_s": 0.0}, {"from_s": 159.9}]}
 
 
@@ -450,16 +451,16 @@ def test_team_timeline_boxes_get_no_position_where_hogeun_found_no_court():
 def test_new_match_whole_match_file_is_used_for_the_video_it_was_made_on(tmp_path, capsys):
     """A new match has no sync.json yet: --team-calib <its folder> still gets HOGEUN's whole-match file when the video
     is the very file he tracked (its own clock); another file gets a notice and the single-frame calibration."""
-    from futsal.pipeline import trackview
+    from futsal.pipeline import match
     for name in ("calib_cam1.json", "H_cam1_refined.json"):
         with open(os.path.join(TEAM_1103, name), encoding="utf-8") as f:
             d = json.load(f)
         d["video"] = "/mnt/d/new/new_cam1.mp4"
         (tmp_path / name).write_text(json.dumps(d), encoding="utf-8")
-    tl = trackview.load_team_calibration(1, r"D:\matches\new_cam1.mp4", out_dir=str(tmp_path))
+    tl = match.load_team_calibration(1, r"D:\matches\new_cam1.mp4", out_dir=str(tmp_path))
     assert isinstance(tl, list) and sources(tl) == sources(team_timeline(1, str(tmp_path), 0.0))
     capsys.readouterr()
-    cal = trackview.load_team_calibration(1, r"D:\matches\other.mp4", out_dir=str(tmp_path))
+    cal = match.load_team_calibration(1, r"D:\matches\other.mp4", out_dir=str(tmp_path))
     assert isinstance(cal, NearFarCalibration) and "new_cam1.mp4 으로 만든 시간별 보정" in capsys.readouterr().out
 
 

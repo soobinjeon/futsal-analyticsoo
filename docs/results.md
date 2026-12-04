@@ -34,8 +34,7 @@
 
 - 공 위치는 정답 없이 확인했습니다. 공중에 뜬 공은 바닥으로 투영해서 위치가 틀어지고, 카메라마다 먼 코너 뒤쪽은 사각지대입니다 ([ball_tracking/README.md](ball_tracking/README.md)).
 - `summary.json`의 최고 속도는 아직 믿기 어렵습니다. 6분 창이 이어지는 곳이나 추적이 박스 없이 메워 넣은 구간에서 높은 값이 나옵니다.
-- `server/`(개발용 PC 도구)는 아직 예전 경로(우리 yolo26s 검출, 앱에서 찍은 탭 보정, appearance 추적)를 써서 이 파이프라인과 결과가 다릅니다.
-- 폰 앱(`app/`)과 백엔드는 다음 단계입니다.
+- 폰 앱과 앱 서버는 다른 저장소입니다 ([앱 ↔ 분석 연결](app-connection.md)).
 
-**다른 방식으로 되돌리기:** 차재혁 님 `detection/`(삭제됨) 검출과 우리 탭 보정(`calib/<cam>/calib.json`)을 부르던 줄은 `src/futsal/trackview.py`, `experiments/full_match.py`에 주석으로 남겨 두었습니다. 주석대로 풀면 됩니다. `calib/`는 저장소에 없어서(`.gitignore`), 탭 보정으로 되돌리려면 [tracking-check.md](docs/tracking-check.md) 1번으로 먼저 만들어야 합니다.
+**예전 방식:** 차재혁 님 `detection/` 검출과 우리 탭 보정으로 돌리던 주석 줄은 구조 개편 때 지웠습니다 (git 기록 `a8ec7ad` 이전의 `src/futsal/trackview.py`).
 

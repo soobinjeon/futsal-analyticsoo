@@ -1,4 +1,4 @@
-"""trackview --ball-model: the ball chain on each whole video (futsal.ball.run)."""
+"""analyze --ball-model: the ball chain on each whole video (futsal.ball.run)."""
 import csv
 import os
 
@@ -6,7 +6,8 @@ import cv2
 import numpy as np
 import pytest
 
-from futsal.pipeline import trackview
+from futsal.pipeline import analyze
+from futsal.pipeline import match
 from futsal.ball import run as ball_run
 
 
@@ -80,19 +81,19 @@ def test_offsets_come_from_sync_json_for_known_matches(monkeypatch, tmp_path, ca
     """Without --offset, two videos of one calibrated match get the offset sync.json implies (the start-aligned copies
     share a clock): 10/8 originals 145.3047 - 21.0476 s, copies 0, an original with a copy the cut of the original;
     unknown videos or the wrong order stay None (0, as before). --offset given wins."""
-    assert trackview.sync_offsets(["20261008_170919.mp4", "20261008_171122.mp4"]) == [0.0, 124.2571]
-    assert trackview.sync_offsets(["20261008_170919_sync.mp4", "20261008_171122_sync.mp4"]) == [0.0, 0.0]
-    assert trackview.sync_offsets(["20261008_170919.mp4", "20261008_171122_sync.mp4"]) == [0.0, 145.3047]
-    assert trackview.sync_offsets(["a.mp4", "b.mp4"]) is None
-    assert trackview.sync_offsets(["20261008_171122.mp4", "20261008_170919.mp4"]) is None
+    assert match.sync_offsets(["20261008_170919.mp4", "20261008_171122.mp4"]) == [0.0, 124.2571]
+    assert match.sync_offsets(["20261008_170919_sync.mp4", "20261008_171122_sync.mp4"]) == [0.0, 0.0]
+    assert match.sync_offsets(["20261008_170919.mp4", "20261008_171122_sync.mp4"]) == [0.0, 145.3047]
+    assert match.sync_offsets(["a.mp4", "b.mp4"]) is None
+    assert match.sync_offsets(["20261008_171122.mp4", "20261008_170919.mp4"]) is None
     from futsal.detect import reid
     seen = {}
     monkeypatch.setattr(reid, "reid_embedder", lambda: "embedder")
-    monkeypatch.setattr(trackview, "run", lambda *a, **kw: seen.update(offsets=a[2]) or {
+    monkeypatch.setattr(analyze, "run", lambda *a, **kw: seen.update(offsets=a[2]) or {
         "tracker": "v2", "ids": 0, "ids_over_half": 0, "events": 0})
-    trackview.main(["--video", r"C:\v\20261008_170919.mp4", r"C:\v\20261008_171122.mp4", "--start", "600",
+    analyze.main(["--video", r"C:\v\20261008_170919.mp4", r"C:\v\20261008_171122.mp4", "--start", "600",
                     "--out", str(tmp_path)])
     assert seen["offsets"] == {"cam1": (0.0, 0.0), "cam2": (124.2571, 0.0)} and "sync.json" in capsys.readouterr().out
-    trackview.main(["--video", r"C:\v\20261008_170919.mp4", r"C:\v\20261008_171122.mp4", "--start", "600",
+    analyze.main(["--video", r"C:\v\20261008_170919.mp4", r"C:\v\20261008_171122.mp4", "--start", "600",
                     "--offset", "0", "124.27", "--out", str(tmp_path)])
     assert seen["offsets"]["cam2"] == (124.27, 0.0)

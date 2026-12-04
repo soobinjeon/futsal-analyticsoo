@@ -15,9 +15,9 @@ futsal-analytics/
 │   ├── detect/          사람 검출 (person.py), ReID 특징 (reid.py)
 │   ├── track/           선수 추적 v2: 카메라별 조각 → 두 카메라 짝 → 팀당 5+1 자리 (MILP)
 │   ├── ball/            공: 검출 → 두 해상도 합치기 → 예비공 지우기 → 칼만 추적 → 코트 좌표, 두 카메라 경로 고르기
-│   ├── analytics/       tracks.json 형식, 이동거리·속도·히트맵 지표
-│   ├── pipeline/        경기 분석 한 번에 (trackview.py: 영상 2개 → tracks.json, summary.json, 확인 영상)
-│   ├── viz/             확인용 그림·영상 (시간 맞추기, 촬영 점검, 공 두 카메라)
+│   ├── analytics/       tracks.json 형식, 이동거리·속도·히트맵 지표, ID 사건 (events.py)
+│   ├── pipeline/        경기 분석: match.py (영상 → 경기·보정·시간 차), analyze.py (영상 2개 → tracks.json, summary.json)
+│   ├── viz/             확인용 그림·영상 (추적 확인 영상 trackview.py, 시간 맞추기, 촬영 점검, 공 두 카메라)
 │   ├── sim/             배치·화각 시뮬레이터, 합성 경기
 │   ├── sync.py          소리로 두 영상 시간 맞추기
 │   ├── paths.py         데이터·모델·결과 폴더 (환경변수로 바꿈)
@@ -66,7 +66,7 @@ python -m futsal.models                                                         
 ## 경기 분석
 
 ```bash
-python -m futsal.pipeline.trackview --video <cam1.mp4> <cam2.mp4> --start 600 --duration 180 --ball-model ball
+python -m futsal.pipeline.analyze --video <cam1.mp4> <cam2.mp4> --start 600 --duration 180 --ball-model ball
 ```
 
 - 결과는 `FUTSAL_RUNS/<경기>/<시작초>-<길이초>/`에 생깁니다 (`--out`으로 바꿈).
@@ -78,7 +78,7 @@ python -m futsal.pipeline.trackview --video <cam1.mp4> <cam2.mp4> --start 600 --
 | `tracks.json` | 선수별 위치(초당 10장)와 공. 형식은 `src/futsal/analytics/tracks.py` |
 | `summary.json` | 선수별 이동거리·속도·보인 비율, 쓴 모델·보정·시간 차 |
 | `events.csv` | ID가 경기장 한가운데서 생기거나 끊긴 순간 (ID가 바뀌었을 가능성이 큰 곳) |
-| `trackview.mp4` | 사람이 확인하는 영상 (`--no-video`면 안 만듦) |
+| `trackview.mp4` | 사람이 확인하는 영상 (`--no-video`면 안 만듦, 나중에 `python -m futsal.viz.trackview <결과 폴더>`로 만들 수 있음) |
 
 옵션 전체와 확인 방법은 [추적 결과 영상 만들기](docs/tracking-check.md)에 있습니다.
 

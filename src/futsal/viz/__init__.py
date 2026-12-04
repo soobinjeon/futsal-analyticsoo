@@ -1,1 +1,1 @@
-"""Checking views for people: the tracking video (pipeline.trackview renders through here), sync strips, capture checks, ball overlays."""
+"""Checking views for people: the tracking check video (trackview.py), sync strips, capture checks, ball overlays."""

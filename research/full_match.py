@@ -10,7 +10,7 @@ src/futsal/calib/court_map.py, futsal.calib.nearfar.team_timeline): he followed 
 so its stretches replace our measured 10/8 knocks; the match and the clock shift come from the video names
 (nearfar.find_video). Boxes where he found no court get no position.
 Detections: the cache's own boxes (research/build_cache.py: our YOLO26x predict, conf 0.1, 10 Hz, OSNet ReID), the
-same detector settings python -m futsal.pipeline.trackview runs on the videos. Nothing is written into calib/ or futsal/calib/.
+same detector settings python -m futsal.pipeline.analyze runs on the videos. Nothing is written into calib/ or futsal/calib/.
 """
 import argparse
 import csv
@@ -32,7 +32,8 @@ from futsal.ball.pitch import ball_track, clock_shift, read_track
 from futsal.track.boxes import cam_boxes_from_cache
 from futsal.detect.person import Detection
 from futsal.track.run import tracks_to_trackset, track_cams
-from futsal.pipeline.trackview import _fmt, find_events, render
+from futsal.analytics.events import find_events, fmt_time as _fmt
+from futsal.viz.trackview import render
 
 CACHE = os.path.join(ROOT, "experiments", "cache_full26")     # YOLO26x (cache_full: the older YOLO11x run)
 OUT = os.path.join(ROOT, "experiments", "full_match_team")    # research/full_match*: earlier runs with our calibration

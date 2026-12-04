@@ -94,7 +94,7 @@ v2와 v2gta는 YOLO26x 박스입니다. 영상: `research/full_match26/trackview
 짧은 구간 확인 영상 (검출부터, [tracking-check.md](tracking-check.md)):
 
 ```powershell
-python -m futsal.pipeline.trackview --video cam1.mp4 cam2.mp4 `
+python -m futsal.pipeline.analyze --video cam1.mp4 cam2.mp4 `
     --offset 0 124.27 --start 600 --duration 180 --out trackview          # --ids v2gta 로 바꿔 볼 수 있음
 ```
 
