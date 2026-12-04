@@ -100,9 +100,11 @@ class Chains:
                 nxt = self.clips[i + 1][1]
                 for c in CAMS:
                     d, e = cams[c], nxt[c]
+                    if not len(d["frame"]) or not len(e["frame"]):
+                        continue
                     a = np.flatnonzero((d["frame"] == d["frame"].max()) & (d["track"] >= 0))
                     b = np.flatnonzero((e["frame"] == e["frame"].min()) & (e["track"] >= 0))
-                    if abs(float(e["t"][b].min(initial=np.inf)) - float(d["t"][a].max(initial=-np.inf))) > 0.25 or not len(a) or not len(b):
+                    if not len(a) or not len(b) or abs(float(e["t"][b].min()) - float(d["t"][a].max())) > 0.25:
                         continue
                     m = iou_matrix(d["box"][a].astype(float), e["box"][b].astype(float))
                     for x in range(len(a)):

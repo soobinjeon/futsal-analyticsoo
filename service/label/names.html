@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>묶음에 이름 붙이기</title>
+<style>
+:root {
+  --bg: #f5f6f3; --panel: #ffffff; --fg: #1d221f; --muted: #5b655f; --line: #d6dbd5;
+  --accent: #1f7a5c; --team-a: #e8473b; --team-b: #2f6fe0; --team-x: #8a8f8b; --warn: #b45309;
+  --grass: #23a650; color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #131714; --panel: #1b201d; --fg: #e6ebe7; --muted: #9aa59e; --line: #333c37; --accent: #4fbf95;
+          --warn: #f0a04b; --grass: #1d7f40; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Noto Sans KR", sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 16px; margin: 0; }
+.muted { color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; }
+button, select, input[type=text] { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .4; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, .player:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; background: var(--bg); }
+.bar { flex: 1 1 200px; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; min-width: 120px; }
+.bar > div { height: 100%; background: var(--accent); width: 0; }
+main { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; padding: 16px; max-width: 1500px; margin: 0 auto; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+.players { display: grid; gap: 6px; margin-top: 8px; }
+.player { display: grid; grid-template-columns: 26px 44px minmax(0, 1fr); gap: 8px; align-items: center; padding: 4px 6px; border: 1px solid var(--line);
+          border-left: 5px solid var(--team-x); border-radius: 6px; cursor: pointer; background: var(--panel); text-align: left; width: 100%; }
+.player[data-team=A] { border-left-color: var(--team-a); }
+.player[data-team=B] { border-left-color: var(--team-b); }
+.player.blocked { opacity: .35; cursor: not-allowed; }
+.player.current { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border-color: var(--accent); }
+.player img { width: 44px; height: 56px; object-fit: cover; border-radius: 4px; background: var(--line); }
+.player .meta { font-size: 12px; color: var(--muted); }
+.player input[type=text] { width: 100%; padding: 1px 6px; }
+.player select { padding: 0 4px; font-size: 12px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.shots { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0 8px; min-height: 216px; }
+.shots figure { margin: 0; flex: 0 0 auto; }
+.shots img { height: 200px; display: block; border-radius: 4px; background: var(--line); min-width: 60px; }
+.shots figcaption { font-size: 12px; color: var(--muted); text-align: center; }
+.shots .none { color: var(--muted); align-self: center; padding: 0 12px; }
+canvas { display: block; width: 100%; max-width: 460px; height: auto; border-radius: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.chip { font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+.chip.done { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
+.chip.none { background: color-mix(in srgb, var(--team-x) 30%, var(--panel)); }
+.chip.mixed { background: color-mix(in srgb, var(--warn) 35%, var(--panel)); }
+.chip.cur { outline: 2px solid var(--fg); }
+.state { font-weight: 600; }
+.cols { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }
+h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>묶음에 이름 붙이기 <span id="match" class="muted"></span></h1>
+  <span id="progress" class="num muted"></span>
+  <div class="bar" aria-hidden="true"><div id="bar"></div></div>
+  <span id="saved" class="muted" role="status"></span>
+</header>
+<main>
+  <section class="panel" aria-label="선수">
+    <h2>선수</h2>
+    <p class="muted" style="margin:4px 0 0;font-size:13px">누르거나 번호 키로 지금 묶음에 붙입니다. 흐린 선수는 같은 시간에 같은 카메라의 다른 묶음에 이미 있습니다.</p>
+    <div id="players" class="players"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="new" type="button">새 선수 <kbd>N</kbd></button>
+    </div>
+  </section>
+  <section class="panel" aria-label="묶음">
+    <div class="row" style="justify-content:space-between">
+      <h2 id="title" class="num"></h2>
+      <div class="row">
+        <button id="prev" type="button">이전 <kbd>←</kbd></button>
+        <button id="next" type="button">다음 <kbd>→</kbd></button>
+        <button id="todo" type="button">다음 빈 묶음 <kbd>Space</kbd></button>
+      </div>
+    </div>
+    <p id="state" class="state" style="margin:6px 0"></p>
+    <h3>카메라 1</h3><div id="cam1" class="shots"></div>
+    <h3>카메라 2</h3><div id="cam2" class="shots"></div>
+    <div class="cols">
+      <div>
+        <h3>코트 위 경로 (옅은 색에서 진한 색으로)</h3>
+        <canvas id="court" width="560" height="310" aria-label="이 묶음의 코트 위 경로"></canvas>
+      </div>
+      <div>
+        <h3>이 묶음은</h3>
+        <div class="row" style="margin-top:6px">
+          <button id="none" type="button">선수 아님 <kbd>X</kbd></button>
+          <button id="mixed" type="button">두 사람이 섞임 <kbd>M</kbd></button>
+          <button id="clear" type="button">이름 지우기 <kbd>Backspace</kbd></button>
+        </div>
+        <p class="muted" style="font-size:13px;margin:10px 0 0">선수는 왼쪽 목록에서 고르거나 번호 키를 누릅니다. 처음 보는 선수면 <kbd>N</kbd>. 사진의 노란 박스가 이 묶음의 사람입니다.</p>
+      </div>
+    </div>
+    <h3>모든 묶음 (긴 순서)</h3>
+    <div id="chips" class="chips"></div>
+  </section>
+</main>
+<script src="court.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const KEYS = "1234567890qwertyuiop";
+  let data, names, cur = 0, saving = null;
+  const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+  const nameOf = (c) => {                      // player id, "none", "mixed", undefined, or "clash" if its tracklets disagree
+    const v = new Set(c.tracklets.map((t) => names.tracklets[t]));
+    return v.size === 1 ? [...v][0] : "clash";
+  };
+  const setName = (c, v) => { for (const t of c.tracklets) { if (v === undefined) delete names.tracklets[t]; else names.tracklets[t] = v; } };
+  const overlap = (a, b) => {                  // seconds two chains share in one camera
+    let s = 0;
+    for (const cam of ["cam1", "cam2"]) for (const [a0, a1] of a.spans[cam]) for (const [b0, b1] of b.spans[cam]) s += Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+    return s;
+  };
+  const chainsOf = (pid) => data.chains.filter((c) => nameOf(c) === pid);
+  const blocked = (pid, c) => chainsOf(pid).some((o) => o !== c && overlap(o, c) > 1);
+
+  async function save() {
+    $("saved").textContent = "저장 중…";
+    clearTimeout(saving);
+    saving = setTimeout(async () => {
+      try {
+        const r = await fetch("/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(names) });
+        $("saved").textContent = r.ok ? "저장됨" : `저장 실패 (${r.status})`;
+      } catch { $("saved").textContent = "저장 실패: 서버가 꺼져 있습니다"; }
+    }, 150);
+  }
+
+  function assign(v) {
+    const c = data.chains[cur];
+    if (typeof v === "number" && blocked(v, c)) return;
+    setName(c, v);
+    save();
+    if (v !== undefined) { const n = nextTodo(cur); if (n >= 0) cur = n; }
+    render();
+  }
+  function nextTodo(from) {
+    for (let k = 1; k <= data.chains.length; k++) { const i = (from + k) % data.chains.length; if (nameOf(data.chains[i]) === undefined) return i; }
+    return -1;
+  }
+  function newPlayer() {
+    const id = Math.max(0, ...names.players.map((p) => p.id)) + 1;
+    names.players.push({ id, name: `선수 ${id}`, team: "" });
+    assign(id);
+  }
+
+  function renderPlayers() {
+    const c = data.chains[cur], now = nameOf(c), box = $("players");
+    box.textContent = "";
+    names.players.forEach((p, i) => {
+      const mine = chainsOf(p.id), b = blocked(p.id, c);
+      const el = document.createElement("div");
+      el.className = "player" + (b ? " blocked" : "") + (now === p.id ? " current" : "");
+      el.dataset.team = p.team; el.tabIndex = 0; el.setAttribute("role", "button");
+      el.setAttribute("aria-label", `${p.name}${b ? " (같은 시간에 이미 있음)" : ""}`);
+      const key = document.createElement("kbd"); key.textContent = (KEYS[i] || "").toUpperCase();
+      const img = document.createElement("img"); img.alt = "";
+      const first = mine.find((m) => m.shots.cam1.length || m.shots.cam2.length);
+      if (first) img.src = `/crop/${first.id}/${first.shots.cam1.length ? "cam1" : "cam2"}/0.jpg`;
+      const right = document.createElement("div");
+      const name = document.createElement("input"); name.type = "text"; name.value = p.name; name.setAttribute("aria-label", "선수 이름");
+      name.addEventListener("click", (e) => e.stopPropagation());
+      name.addEventListener("change", () => { p.name = name.value.trim() || `선수 ${p.id}`; save(); render(); });
+      const team = document.createElement("select"); team.setAttribute("aria-label", "팀");
+      for (const [v, t] of [["", "팀 없음"], ["A", "팀 A"], ["B", "팀 B"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; team.appendChild(o); }
+      team.value = p.team;
+      team.addEventListener("click", (e) => e.stopPropagation());
+      team.addEventListener("change", () => { p.team = team.value; save(); render(); });
+      const meta = document.createElement("div"); meta.className = "meta num";
+      meta.textContent = `묶음 ${mine.length} · ${fmt(mine.reduce((s, m) => s + m.seconds, 0))}`;
+      meta.prepend(team, " ");
+      right.append(name, meta);
+      el.append(key, img, right);
+      el.addEventListener("click", () => assign(p.id));
+      el.addEventListener("keydown", (e) => { if (e.target === el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); assign(p.id); } });
+      box.appendChild(el);
+    });
+  }
+
+  function renderChain() {
+    const c = data.chains[cur], v = nameOf(c);
+    $("title").textContent = `묶음 ${cur + 1} / ${data.chains.length} · ${fmt(c.t0)}~${fmt(c.t1)} · ${c.seconds.toFixed(0)}초 · 박스 cam1 ${c.boxes.cam1}, cam2 ${c.boxes.cam2}`;
+    const p = names.players.find((q) => q.id === v);
+    $("state").textContent = v === undefined ? "아직 이름 없음" : v === "none" ? "선수 아님" : v === "mixed" ? "두 사람이 섞임 (정답에서 뺌)"
+      : v === "clash" ? "조각마다 이름이 다릅니다. 다시 골라 주세요" : `→ ${p ? p.name : "?"}`;
+    for (const cam of ["cam1", "cam2"]) {
+      const box = $(cam); box.textContent = "";
+      if (!c.shots[cam].length) { const s = document.createElement("span"); s.className = "none"; s.textContent = "이 카메라에는 없음"; box.appendChild(s); continue; }
+      c.shots[cam].forEach((t, i) => {
+        const f = document.createElement("figure"), img = document.createElement("img"), cap = document.createElement("figcaption");
+        img.src = `/crop/${c.id}/${cam}/${i}.jpg`; img.alt = `${cam} ${fmt(t)}`; img.loading = "lazy";
+        cap.textContent = fmt(t); cap.className = "num";
+        f.append(img, cap); box.appendChild(f);
+      });
+    }
+    drawCourt(c);
+  }
+
+  function drawCourt(c) {
+    const cv = $("court"), g = cv.getContext("2d"), [L, W] = data.court, M = 2;
+    const s = cv.width / (L + 2 * M); cv.height = Math.round((W + 2 * M) * s);
+    const X = (x) => (x + M) * s, Y = (y) => (W - y + M) * s;
+    g.fillStyle = css("--grass"); g.fillRect(0, 0, cv.width, cv.height);
+    g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 1.5;
+    for (const line of Court.markings(L, W)) { g.beginPath(); line.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke(); }
+    const n = c.path.length;
+    c.path.forEach(([, x, y], i) => {
+      const k = n > 1 ? i / (n - 1) : 1;
+      g.fillStyle = `rgba(20,20,20,${0.15 + 0.75 * k})`;
+      g.beginPath(); g.arc(X(x), Y(y), 3, 0, 7); g.fill();
+    });
+    if (n) {
+      const mark = ([, x, y], text) => { g.fillStyle = "#fff"; g.strokeStyle = "#111"; g.lineWidth = 2; g.beginPath(); g.arc(X(x), Y(y), 6, 0, 7); g.fill(); g.stroke();
+                                          g.fillStyle = "#fff"; g.font = "600 13px system-ui"; g.fillText(text, X(x) + 9, Y(y) - 7); };
+      mark(c.path[0], `시작 ${fmt(c.path[0][0])}`); mark(c.path[n - 1], `끝 ${fmt(c.path[n - 1][0])}`);
+    }
+  }
+
+  function renderChips() {
+    const box = $("chips"); box.textContent = "";
+    data.chains.forEach((c, i) => {
+      const v = nameOf(c), b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip num" + (i === cur ? " cur" : "") + (typeof v === "number" ? " done" : v === "none" ? " none" : v === "mixed" || v === "clash" ? " mixed" : "");
+      const p = names.players.find((q) => q.id === v);
+      b.textContent = `${i + 1} · ${c.seconds.toFixed(0)}초` + (p ? ` · ${p.name}` : v === "none" ? " · 아님" : v === "mixed" ? " · 섞임" : "");
+      b.addEventListener("click", () => { cur = i; render(); });
+      box.appendChild(b);
+    });
+  }
+
+  function renderProgress() {
+    const done = data.chains.filter((c) => nameOf(c) !== undefined && nameOf(c) !== "clash");
+    const all = data.chains.reduce((s, c) => s + c.seconds, 0), got = done.reduce((s, c) => s + c.seconds, 0);
+    $("progress").textContent = `이름 붙인 묶음 ${done.length} / ${data.chains.length} · 시간으로 ${all ? Math.round(100 * got / all) : 0} %`;
+    $("bar").style.width = `${all ? 100 * got / all : 0}%`;
+  }
+
+  function render() { renderPlayers(); renderChain(); renderChips(); renderProgress(); }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input, select") || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "arrowright") cur = Math.min(cur + 1, data.chains.length - 1);
+    else if (k === "arrowleft") cur = Math.max(cur - 1, 0);
+    else if (k === " ") { const n = nextTodo(cur); if (n >= 0) cur = n; }
+    else if (k === "n") return void (e.preventDefault(), newPlayer());
+    else if (k === "x") return void assign("none");
+    else if (k === "m") return void assign("mixed");
+    else if (k === "backspace") return void assign(undefined);
+    else if (KEYS.includes(k) && names.players[KEYS.indexOf(k)]) return void assign(names.players[KEYS.indexOf(k)].id);
+    else return;
+    e.preventDefault(); render();
+  });
+  $("new").addEventListener("click", newPlayer);
+  $("none").addEventListener("click", () => assign("none"));
+  $("mixed").addEventListener("click", () => assign("mixed"));
+  $("clear").addEventListener("click", () => assign(undefined));
+  $("prev").addEventListener("click", () => { cur = Math.max(cur - 1, 0); render(); });
+  $("next").addEventListener("click", () => { cur = Math.min(cur + 1, data.chains.length - 1); render(); });
+  $("todo").addEventListener("click", () => { const n = nextTodo(cur); if (n >= 0) cur = n; render(); });
+
+  fetch("/data").then((r) => r.json()).then((d) => {
+    data = d; names = d.names;
+    $("match").textContent = `· ${d.match}`;
+    const n = nextTodo(-1); cur = n >= 0 ? n : 0;
+    render();
+  }).catch(() => { $("state").textContent = "서버에서 자료를 읽지 못했습니다."; });
+})();
+</script>
+</body>
+</html>
