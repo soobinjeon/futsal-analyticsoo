@@ -34,6 +34,7 @@ python -m futsal.calib.auto_match $V/Playbook_<경기>_A_<..>.mp4 $V/Playbook_<�
 python -m futsal.pipeline.analyze --video $V/Playbook_<경기>_A_<..>.mp4 $V/Playbook_<경기>_B_<..>.mp4 --start <초> --duration <초>
 ```
 
+- 같은 흐름을 HTTP로 하려면 분석 서버(`uvicorn service.app.main:app`, README의 '분석 서버')를 씁니다. 영상을 올리면 위 폴더에 저장되고, 보정 후보를 사진으로 확인한 뒤 승인합니다.
 - auto_match에는 코트 분할 모델(`configs/models.toml`의 `court_seg`, 저장소에 없음)과 torch가 필요합니다. 모델이 없으면 경고 한 줄만 남기고 약한 방법으로 넘어갑니다.
 - 1분 시험 출력에 `data/matches/<경기>/sync.json 에서 읽음`과 `시간별 보정 data/matches/<경기>/calib_cam1.json`이 나와야 합니다. `시간 차를 모르는 영상이라 0으로 둡니다`나 `data/matches/1008`이 나오면 멈추고 보정 폴더를 확인합니다.
 - `data/matches/<경기>/`에는 auto_match 확인용 오버레이 사진(사람이 보임)이 생깁니다. 저장소에 올리기 전에 빼 주세요.
@@ -67,4 +68,4 @@ python -m futsal.pipeline.analyze --video $V/Playbook_<경기>_A_<..>.mp4 $V/Pla
 1. 앱 저장소: 녹화 설정 변경 PR(위 ① 표)
 2. 영상 옮기기와 "보정 → 분석 → 업로드"를 명령 하나로 묶기
 3. 트랙 ↔ 실제 선수 매핑을 쉽게 만드는 도구(확인 영상에서 번호 고르기)
-4. `server/`(개발용 PC 도구)는 옛 경로입니다. 앱 서버와 헷갈리지 않게 정리
+4. 분석 서버(`service/app`)와 앱 서버(앱 저장소 `backend/`) 잇기: 지금은 분석 결과를 `service/app_server`로 따로 보냄
