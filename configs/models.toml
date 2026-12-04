@@ -11,29 +11,34 @@
 
 [person]
 file = "person/yolo26x.pt"
+sha256 = "9fdd44a31c504547ffb81d2c6d9e6dac3493c8eaa8b0398d3f43bae6c7003e92"
 fallback = "yolo26x.pt"
-source = "Ultralytics (COCO 사전학습)"
+source = "Ultralytics 공식 배포 v8.4.0 (COCO 사전학습)"
 note = "사람 검출. 우리 영상으로 학습한 모델이 생기면 교체"
 
 [ball]
 file = "ball/ball_v3_s/best.pt"
+sha256 = "b4f712dcaed4acd94f4fd207aa3add5a1f5ddec62a0cb5f5b903cd6fd42fe26e"
 source = "팀 드라이브 1103 라벨링 + 새로운 학습모델/ball_model_v3/best.pt (2026-12-02, 차재혁)"
 note = "YOLO26s, 우리 영상 x5 + Roboflow 'Futsal Ball detection' v4 (David Carvalho, CC BY 4.0), 1280 학습 50에폭. 11/03 정답 2분: 추적 후 88.8% (imgsz 1920)"
 
 [ball_v1]
 file = "ball/ball_v1_s/best.pt"
+sha256 = "37ca6ff3523abd89f3eea2860deda29dd67a3983628de33345afc48c1b4c7a48"
 optional = true
-source = "팀 드라이브 phone_models/ball_best.pt (2026-11-24)"
-note = "v3 이전 공 모델 (11/03 정답 2분: 추적 후 86.4%, imgsz 1920). 비교용"
+source = "팀 드라이브 phone_models/ball_best.pt (학습 2026-11-09, 차재혁)"
+note = "v3 이전 공 모델. YOLO26s, 10/08 경기 0~35분 사진 189장 (SAM3 자동 라벨). 11/03 정답 2분: 추적 후 86.4% (imgsz 1920). 비교용"
 
 [reid]
 file = "reid/osnet_ain_x1_0_msmt17.pt"
+sha256 = "8a07e8da38946f7cee37f4561617bf8b6d2fe8f3a4027852893ea092e46d919f"
 fallback = "osnet_ain_x1_0_msmt17.pt"
 source = "boxmot (MSMT17 학습 OSNet-AIN), 팀 드라이브 phone_models 에도 있음"
 note = "선수 외형 특징 (추적 v2)"
 
 [court_seg]
 file = "court/seg_best.ts"
+sha256 = "8e8a5e4955e687daa8e4bd8d66ba310e26fb3f18be4db637b3da3d42f2084ebd"
 optional = true
 source = "팀 드라이브 phone_models/seg_best.ts (training/court/train_court_seg_colab.ipynb 로 학습, 윤호근)"
 note = "코트 라인 분할 (TorchScript, 메타데이터 내장). 자동 보정(futsal.calib.auto_match)의 첫 방법"

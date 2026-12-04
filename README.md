@@ -47,7 +47,7 @@ futsal-analytics/
 | `datasets/` | 학습 데이터셋 | |
 | `runs/<경기>/<구간>/` | 분석 결과 (`tracks.json`, `summary.json`, 확인 영상, 검출 캐시) | `FUTSAL_RUNS` |
 
-경기별 보정 폴더는 `FUTSAL_MATCHES`로 바꿀 수 있습니다 (기본 `data/matches`). 자세한 것은 `src/futsal/paths.py` 맨 위 설명에 있습니다.
+경기별 보정 폴더는 `FUTSAL_MATCHES`로 바꿀 수 있습니다 (기본 `data/matches`). 지금 무엇이 어디 있는지는 [데이터](docs/data.md)에 있습니다.
 
 ## 설치
 
