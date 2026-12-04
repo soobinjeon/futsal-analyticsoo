@@ -138,7 +138,7 @@ pytest          # 영상·GPU 없이 돕니다
 
 - [지금까지 확인한 결과](docs/results.md), [예전 비교 기록](docs/validation-history.md)
 - [추적 v2: 방법, 결과, 알게 된 것](docs/tracking-v2.md), [선수 ID 추적 조사](docs/tracking-survey.md)
-- [코트 보정](docs/calibration.md), [공 검출·추적](docs/ball-tracking.md), [예전 공 도구](docs/ball-detection.md)
+- [코트 보정](docs/calibration.md), [두 카메라 → 한 코트 검토](docs/bev-review.md), [공 검출·추적](docs/ball-tracking.md), [예전 공 도구](docs/ball-detection.md)
 - [앱 ↔ 분석 연결](docs/app-connection.md)
 - [촬영 가이드](docs/capture-guide.md), [10/8 촬영 기록](docs/capture-2026-10-08.md)
 - [시뮬레이션](docs/simulation.md)
