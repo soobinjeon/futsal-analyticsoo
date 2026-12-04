@@ -84,13 +84,13 @@ class Game:
                 "tracklets": [f"{t['clip']}/{t['camera']}/{t['track']}" for t in ch["tracklets"]]}
 
     def crop(self, chain: int, cam: str, i: int) -> bytes | None:
-        f = self.thumbs / f"{chain}_{cam}_{i}.jpg"
-        if f.exists():
-            return f.read_bytes()
         shots = self.shots.get((chain, cam), [])
         if not 0 <= i < len(shots):
             return None
         t, _, clip, row = shots[i]
+        f = self.thumbs / f"{clip}_{cam}_{row}.jpg"                  # by what it shows: chains get new numbers when made again
+        if f.exists():
+            return f.read_bytes()
         x1, y1, x2, y2 = self.clips[clip][1][cam]["box"][row].astype(float)
         img = self.videos.read(cam, t)
         if img is None:

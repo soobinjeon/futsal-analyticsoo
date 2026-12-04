@@ -62,6 +62,16 @@ SAM 3 조각은 드물게 사람이 바뀝니다(시험 9번에서 끊김 없이
 
 실제 자료에서 이 검사에 처음 걸린 것은 10/8 0~120초의 조각 2개였는데, 화면으로 따라가 보니 사람이 바뀐 것이 아니라 **다른 카메라에서 한 사람에 추적이 2개 붙은 것**이었습니다(사라졌던 추적 번호가, 이미 새 번호가 따라가고 있는 같은 선수에게 다시 붙음). 그래서 두 번째 추적은 파일을 만들 때 빼도록 했고(이 클립에서 7개), 그 뒤로는 걸리는 조각이 없습니다.
 
+## 영상으로 보기
+
+```
+python research/prelabel/render.py $FUTSAL_DATA/prelabel/1008_120-120.npz out.mp4 --cam cam2      # cam1 | cam2 | both
+```
+
+클립 파일의 내용을 영상 위에 그려 줍니다: 사람마다 SAM 3 마스크(조각 색), 박스와 조각 번호, 관절 23개(노란 점은 보임, 빨간 고리는 가려짐). 확인 목록에 오른 사람은 굵은 빨간 박스에 이유 글자가 붙습니다(M: SAM 3 없음, D: 검출 박스 없음, R: 발 광선 어긋남, T: 두 사람과 짝지어진 조각). 코트 밖 사람은 회색 박스만 그립니다. 조각 번호가 바뀌는 순간이 조각이 끊긴 곳입니다. `--start`, `--seconds`로 구간을 자를 수 있고, 2분 클립 하나를 그리는 데 1분쯤 걸립니다. 영상에 사람이 나오므로 저장소 밖에 둡니다.
+
+카메라 보정이 비어 있는 시간(10/8은 처음 10~20초)에는 코트 좌표가 없어서 모든 사람이 코트 밖(회색)으로 나옵니다.
+
 ## 조각 잇기: 사람이 이름 붙일 묶음
 
 긴 ID 정답은 프레임마다가 아니라 묶음마다 "누구인지"를 한 번 고르는 방식으로 만듭니다. `chains.py`가 클립 파일들의 조각을 두 가지로만 잇습니다.
@@ -128,6 +138,8 @@ python -m service.label.joints check.json --report
 python research/prelabel/clips.py 1008 0 1273
 # 이미 있는 분석 실행 하나로 파일 만들기 (SAM_DIR: sam3_teacher/run.py, POSE_DIR: pose_teacher/infer.py의 출력)
 python research/prelabel/build.py SAM_DIR 1008n POSE_DIR rtmw-x LABEL_DIR $FUTSAL_DATA/runs/1008/600-60
+# 클립 파일을 영상 위에 그려 보기
+python research/prelabel/render.py LABEL_DIR/1008_120-120.npz out.mp4 --cam both
 # 조각 검사가 바뀐 조각을 잡는지
 python research/prelabel/swap_test.py LABEL_DIR/1008_600-60.npz
 # 조각 잇기 (--gt: 추적 정답이 있는 구간에서 묶음 채점. 145.30은 10/8 cam1 원본 영상과 맞춘 영상의 시간 차)
