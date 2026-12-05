@@ -1,0 +1,65 @@
+"""research/inview/bridge.py: which tracklets are paired, and when a pair is linked."""
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "research" / "inview"))
+import bridge  # noqa: E402
+
+
+def _atom(k0, n, x, look, clean=True):
+    """A person standing at x for n frames from k0, with ReID vector `look`."""
+    ks = np.arange(k0, k0 + n)
+    box = np.tile(np.array([x, 100.0, x + 40, 200.0]), (n, 1))
+    return bridge.atom(ks, ks, box, np.tile(np.asarray(look, float), (n, 1)), np.full(n, clean))
+
+
+def test_pairs_are_solid_atoms_within_reach_and_gap():
+    red, blue = [1.0, 0.0], [0.0, 1.0]
+    T = [_atom(0, 20, 100, red), _atom(23, 20, 110, red),                    # 0 -> 1: the same place 3 frames later
+         _atom(23, 3, 100, red),                                             # 2: a scrap of 3 frames
+         _atom(23, 20, 100, red, clean=False),                               # 3: no clean box
+         _atom(23, 20, 900, blue),                                           # 4: 8 heights away after 3 frames
+         _atom(20 + bridge.MAX_GAP + 5, 20, 100, red)]                       # 5: too late for 0
+    P, X = bridge.pairs(T)
+    # 0 has 1 only; 5 comes 83 frames after 1 and 4, in which time a person can cross the picture
+    assert {(a, b) for a, b, _ in P.tolist()} == {(0, 1), (1, 5), (4, 5)}
+    assert X.shape == (len(P), len(bridge.FEATURES))
+    i = P.tolist().index([0, 1, 4])
+    assert X[i, 0] < 1e-6 and X[i, 1] < 1e-6                                 # the same look at the ends and overall
+
+
+def test_a_later_piece_of_the_same_chain_is_no_rival():
+    T = [_atom(0, 10, 100, [1, 0]), _atom(12, 10, 100, [1, 0]), _atom(25, 10, 100, [1, 0])]
+    P = np.array([[0, 1, 3], [0, 2, 16], [1, 2, 4]])
+    chain, made = bridge.link(T, P, np.array([0.97, 0.97, 0.97]))
+    assert chain.tolist() == [0, 0, 0] and sorted(made) == [0, 2]            # 0-1 and 1-2; 0-2 was never needed
+
+
+def test_two_possible_owners_of_one_piece_link_nothing():
+    # two players cross: the piece after the crossing (2) starts right after 0 ends, but 1 ended a few frames before
+    T = [_atom(0, 50, 100, [1, 0]), _atom(40, 8, 100, [1, 0]), _atom(51, 30, 100, [1, 0])]
+    P = np.array([[0, 2, 1], [1, 2, 4]])
+    chain, made = bridge.link(T, P, np.array([0.96, 0.94]))
+    assert made == [] and chain.tolist() == [0, 1, 2]
+    chain, made = bridge.link(T, P, np.array([0.999, 0.6]))                  # one owner is clearly likelier
+    assert made == [0] and chain.tolist() == [0, 1, 0]
+    chain, made = bridge.link(T, P[:1], np.array([0.8]))                     # alone, but not likely enough
+    assert made == []
+
+
+def test_logistic_fit_separates_and_round_trips():
+    rng = np.random.default_rng(0)
+    X = np.r_[rng.normal(0.1, 0.05, (200, 2)), rng.normal(0.5, 0.05, (2000, 2))]
+    y = np.r_[np.ones(200), np.zeros(2000)]
+    model = bridge.fit_logistic(X, y)
+    p = bridge.prob(model, X)
+    assert p[:200].min() > 0.9 and p[200:].max() < 0.1
+
+
+def test_pre_labels_judge_only_tracks_that_exist_together():
+    P = np.array([[0, 1, 2], [0, 2, 2], [0, 3, 2], [0, 4, 2]])
+    who = [7, 7, 8, 9, None]
+    y = bridge.truth_of(P, who, lambda a, b: {a, b} == {7, 8})
+    assert y.tolist() == [1, 0, -1, -1]                                      # same track, met, never met, unknown atom
