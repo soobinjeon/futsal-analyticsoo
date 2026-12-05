@@ -50,3 +50,39 @@ def test_frames_of_one_camera_next_to_a_flying_end_of_the_chain_get_no_place():
     assert (P["how"][91:120] == 2).all() and np.isfinite(P["xyz"][91:120]).all()
     assert (P["how"][before] == 1).all() and np.allclose(P["xyz"][before, 0], before * 0.1)
     assert list(path.gaps(P["how"] >= 0, 30.0).round(2)) == [round(50 / 30, 2), 2.0]
+
+
+def _boxes(uv, conf=0.8, size=10.0):
+    return np.array([[u - size / 2, v - size / 2, u + size / 2, v + size / 2, conf] for u, v in uv]).reshape(-1, 5)
+
+
+def test_candidates_of_one_camera_are_joined_into_tracklets_on_their_own():
+    times = np.arange(60) / 30.0
+    boxes = [_boxes([(100 + 6 * i, 300), (900, 500 - 5 * i)]) for i in range(60)]        # two things that move, far apart
+    for i in range(20, 40):
+        boxes[i] = boxes[i][:1]                                      # the second is not found for 0.67 s: two tracklets
+    boxes[10] = np.concatenate([boxes[10], _boxes([(500, 100)], conf=0.9)])              # seen once: no tracklet
+    T = path.tracklets(times, path.moving(times, boxes, set()))
+    assert sorted(len(r) for r, _ in T) == [20, 20, 60]
+    r, B = max(T, key=lambda x: len(x[0]))
+    assert list(r) == list(range(60)) and np.allclose(path.agree.centre(B[:, :4])[:, 1], 300)
+
+
+def test_tracklets_that_lie_still_or_are_weak_are_dropped():
+    times = np.arange(60) / 30.0
+    still = [_boxes([(400, 400)]) for _ in range(60)]
+    weak = [_boxes([(100 + 6 * i, 300)], conf=0.35) for i in range(60)]
+    assert path.tracklets(times, still) == [] and path.tracklets(times, weak) == []
+
+
+def test_a_tracklet_gives_a_place_only_where_nothing_better_has_one():
+    t2 = np.arange(90) / 30.0
+    frames = np.arange(0, 30)
+    chain = {"frame": frames, "xyz": np.column_stack([frames * 0.1, np.zeros(30), np.full(30, 0.11)])}
+    place = lambda k: np.column_stack([k * 0.1, np.ones(len(k)), np.full(len(k), 0.105)])  # noqa: E731
+    one = {"cam1": (np.zeros(0), np.zeros((0, 3)), np.zeros(0, bool)), "cam2": (t2[30:40], place(np.arange(30, 40)), np.zeros(10, bool))}
+    more = {"cam1": (np.zeros(0), np.zeros((0, 3)), np.zeros(0, bool)), "cam2": (t2[20:70], place(np.arange(20, 70)) + [0, 1, 0], np.zeros(50, bool))}
+    P = path.joined(t2, chain, one, 0.0, more)
+    assert (P["how"][:30] == 0).all() and (P["how"][30:40] == 2).all() and (P["how"][40:70] == 6).all() and (P["how"][70:] == -1).all()
+    assert np.allclose(P["xyz"][25, 1], 0) and np.allclose(P["xyz"][35, 1], 1) and np.allclose(P["xyz"][50, 1], 2)
+    assert (path.joined(t2, chain, one, 0.0)["how"][40:] == -1).all()
