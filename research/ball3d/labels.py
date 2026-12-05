@@ -2,7 +2,7 @@
 camera in which the ball's 3D place is known, which candidate is the ball and which are certainly not.
 
     python research/ball3d/labels.py VIDEO1 VIDEO2 CAM1.csv[,CAM1b.csv] CAM2.csv[,CAM2b.csv] PTS1.npy PTS2.npy
-                                     CHAIN.npz OUT.npz [--gt GT_DIR CLIP_START]
+                                     CHAIN.npz OUT.npz [--gt GT_DIR CLIP_START|FRAMES.json]
 
 CHAIN.npz is game.py's output; the other arguments are game.py's. The ball's place at a camera's own frame is the
 chain's place at that moment: the row of the chain, or the straight line between two rows that follow each other
@@ -18,7 +18,8 @@ Frames without a known place give nothing: a candidate there may be the ball tha
 
 OUT.npz, per camera c: c_frame (the video's frame number), c_t, c_box (x1 y1 x2 y2 conf; conf 0 for placed),
 c_kind (1 ball, 2 placed, 0 not ball, -1 ignored), c_known (frame numbers with a known place).
---gt counts the labels against the ball ground truth (GT_DIR's N-th picture is CLIP_START + N / 30 s).
+--gt counts the labels against the ball ground truth (game.py: CLIP_START for a clip, clip_frames.py's file for the
+whole videos).
 """
 import sys
 from pathlib import Path
@@ -95,14 +96,10 @@ def camera_labels(cam, times: np.ndarray, boxes: list, places: np.ndarray, wh=(1
     return {"result": r[:, 0].astype(int), "box": r[:, 1:6], "kind": r[:, 6].astype(int), "known": np.array(known, int)}
 
 
-def gt_count(gt_dir: Path, clip_start: float, times: dict, lab: dict) -> None:
+def gt_count(gt_dir: Path, where, times: dict, lab: dict) -> None:
     files, gt = score.load_gt(gt_dir)
     parked = score.load_parked(gt_dir)
-    at = {}
-    for f in files:
-        cam, n = f.split("_")[0], int(f.split("_")[1][1:])
-        k = int(np.argmin(np.abs(times[cam] - (clip_start + n / 30.0))))
-        at[(cam, k)] = f
+    at = {(f.split("_")[0], k): f for f, k in game.picture_results(files, where, times).items()}
     for name, kinds in (("ball", (1,)), ("ball + placed", (1, 2))):
         pred = {}
         for cam in CAMS:
@@ -133,7 +130,7 @@ def main():
     gt = None
     if "--gt" in a:
         i = a.index("--gt")
-        gt, a = (Path(a[i + 1]), float(a[i + 2])), a[:i] + a[i + 3:]
+        gt, a = (Path(a[i + 1]), game.gt_where(a[i + 2])), a[:i] + a[i + 3:]
     videos, lists, pts, chain, out = a[0:2], [x.split(",") for x in a[2:4]], [np.load(p) for p in a[4:6]], dict(np.load(a[6])), a[7]
     shift = float(chain["shift"])
     res = [game.results(lists[i], pts[i]) for i in range(2)]

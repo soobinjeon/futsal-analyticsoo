@@ -2,7 +2,7 @@
 same moments (docs/ball-3d.md section 6).
 
     python research/ball3d/game.py VIDEO1 VIDEO2 CAM1.csv[,CAM1b.csv] CAM2.csv[,CAM2b.csv] PTS1.npy PTS2.npy OUT.npz
-                                   [--from 0] [--to END] [--shift 0.0] [--meet 0.5] [--gt GT_DIR CLIP_START]
+                                   [--from 0] [--to END] [--shift 0.0] [--meet 0.5] [--gt GT_DIR CLIP_START|FRAMES.json]
 
 VIDEO1 / VIDEO2 are the match's videos (for the calibration). The CSVs are the ball model's candidates on the frames
 of each video (futsal.ball.detect with a low conf; several files of one camera, e.g. two picture sizes, are merged),
@@ -20,9 +20,11 @@ one chain through the recording (agree.follow).
 
 OUT.npz, one row per cam2 frame on the chain: t (cam2's clock), frame (cam2 frame number), xyz, box1 / box2 (x1 y1
 x2 y2 conf; box1 is cam1's box moved to that moment), miss (m between the rays), linked (follows the row before).
---gt scores it against the ball ground truth as agree.py does (GT_DIR's N-th picture is CLIP_START + N / 30 s).
+--gt scores it against the ball ground truth as agree.py does. GT_DIR's N-th picture is the frame at CLIP_START +
+N / 30 s if the videos are the clip itself; for the whole videos give clip_frames.py's file (see there).
 """
 import csv
+import json
 import sys
 from pathlib import Path
 
@@ -132,15 +134,34 @@ def chain_of(found: list, fps: float) -> tuple[list, np.ndarray, list]:
     return agree.follow(kept, fps), spare, kept
 
 
-def gt_score(gt_dir: Path, clip_start: float, t2: np.ndarray, rows: dict) -> str:
-    """The chain against the ball ground truth, as agree.py counts: rows {cam2 frame: (box1, box2)}."""
-    files, gt = score.load_gt(gt_dir)
-    parked = score.load_parked(gt_dir)
-    pred = {}
+def picture_results(files: list, where, times: dict) -> dict:
+    """{ground-truth picture: the result number of its camera's video}. where is the clip's start in seconds (the
+    N-th picture frame is the video's frame at start + N / 30: true of a clip that is the video itself) or the
+    file of clip_frames.py (the frame it really is)."""
+    table = json.loads(Path(where).read_text()) if not isinstance(where, float) else None
+    out = {}
     for f in files:
         cam, n = f.split("_")[0], int(f.split("_")[1][1:])
-        k = int(np.argmin(np.abs(t2 - (clip_start + n / 30.0))))
-        if k in rows and abs(t2[k] - (clip_start + n / 30.0)) < 0.02:
+        out[f] = table[cam][n] if table else int(np.argmin(np.abs(times[cam] - (where + n / 30.0))))
+    return out
+
+
+def gt_where(a: str):
+    return float(a) if a.replace(".", "", 1).isdigit() else a
+
+
+def gt_score(gt_dir: Path, where, t1: np.ndarray, t2: np.ndarray, shift: float, rows: dict) -> str:
+    """The chain against the ball ground truth, as agree.py counts: rows {cam2 frame: (box1, box2)}. A cam1 picture
+    is scored with the row of the cam2 frame of its moment (cam1's boxes in the rows are at cam2's moments)."""
+    files, gt = score.load_gt(gt_dir)
+    parked = score.load_parked(gt_dir)
+    at = picture_results(files, where, {"cam1": t1, "cam2": t2})
+    pred = {}
+    for f in files:
+        cam = f.split("_")[0]
+        t = t2[at[f]] if cam == "cam2" else t1[at[f]] - shift
+        k = int(np.argmin(np.abs(t2 - t)))
+        if k in rows and abs(t2[k] - t) < 0.02:
             pred[f] = [tuple(rows[k][CAMS.index(cam)])]
     return agree.line("the chain", agree.tally(pred, files, gt, parked))
 
@@ -151,7 +172,7 @@ def main():
     gt = None
     if "--gt" in a:
         i = a.index("--gt")
-        gt, a = (Path(a[i + 1]), float(a[i + 2])), a[:i] + a[i + 3:]
+        gt, a = (Path(a[i + 1]), gt_where(a[i + 2])), a[:i] + a[i + 3:]
     for k in list(opt):
         if k in a:
             i = a.index(k)
@@ -183,7 +204,7 @@ def main():
     print(f"height on the chain: median {np.median(z):.2f} m, {(z > 0.5).mean():.0%} above 0.5 m, highest {z.max():.1f} m; "
           f"rays pass at {np.median(miss):.2f} m (median)")
     if gt:
-        print(gt_score(gt[0], gt[1], t2, {r[0]: r[3][:2] for r in rows}))
+        print(gt_score(gt[0], gt[1], t1, t2, opt["--shift"], {r[0]: r[3][:2] for r in rows}))
     np.savez_compressed(out, t=t2[[r[0] for r in rows]], frame=np.array([r[0] for r in rows]), xyz=np.array([r[1] for r in rows]),
                         box1=np.array([r[3][0] for r in rows]), box2=np.array([r[3][1] for r in rows]), miss=miss,
                         linked=np.array([r[4] for r in rows]), shift=opt["--shift"])
