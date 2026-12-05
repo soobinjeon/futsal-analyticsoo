@@ -58,6 +58,9 @@ SD_ALONG, SD_PX, SD_ACROSS, SD_ACROSS_BOX = 0.12, 1.0, 0.04, 0.08   # one camera
 ACC, DT = 3.0, 0.1                                          # the filter's acceleration noise, m/s2; grid step, s
 BANDS = ((0, 0.06), (0.06, 0.15), (0.15, 0.25), (0.25, 1.0))    # ground pixel, m
 FAR, FINER = (0.06, 0.20), 0.7                              # far side: the ground pixel from which the correction grows, and is whole; "clearly nearer"
+HEIGHTS = (0.03, 0.045, 0.06, 0.08, 0.10)                   # heights to cut the foot joints' rays at, m: the one that fits is taken
+OTHER = {"cam1": "cam2", "cam2": "cam1"}
+MIN_FAR = 200                                               # person-frames with both cameras' feet below which no far side is moved
 
 
 def seen(vis: np.ndarray, kp: np.ndarray, floor: np.ndarray, C: np.ndarray, box: np.ndarray) -> np.ndarray:
@@ -171,6 +174,39 @@ def smooth(obs: np.ndarray, R: np.ndarray, acc: float = ACC, rounds: int = 4, nu
     return out
 
 
+def camera_points(g: dict, met: np.ndarray, fit: np.ndarray) -> tuple[dict, dict, dict, dict]:
+    """Every camera's point of a box: as far from the camera as the box bottom moved up n px, in the direction of the
+    foot joints cut at h metres (the moved box bottom alone where no foot joint counts). n and h are the ones that
+    leave no error along the view against the meeting points `met` of the person-frames `fit`.
+    ({camera: (people, frames, 2) points}, {camera: feet seen}, {camera: n}, {camera: h})."""
+    est, feet_seen, npx, height = {}, {}, {}, {}
+    for c in CAMS:
+        s = g[c]
+        npx[c] = fit_px(s["C"], s["box"][fit], s["step"][fit], met[fit])
+        height[c] = min(HEIGHTS, key=lambda v: abs(np.nanmedian(split(s["C"], foot_point(s["C"], s["floor"], s["ok"], v), met)[0][fit])))
+        feet = foot_point(s["C"], s["floor"], s["ok"], height[c])
+        est[c], feet_seen[c] = along_across(s["C"], s["box"] + npx[c] * s["step"], feet), np.isfinite(feet).all(-1)
+    return est, feet_seen, npx, height
+
+
+def merged(g: dict, est: dict, feet_seen: dict, acc: float = ACC) -> np.ndarray:
+    """(people, frames, 2) one filtered path per person from both cameras' points `est`: each camera's far side moved
+    towards the other camera's near side (fitted on the person-frames in which both see the feet; left as it is when
+    there are under MIN_FAR of them), a camera that does not see the feet left out where the other one does, and both
+    cameras' points in one filter. NaN before a person's first point and after the last."""
+    feet_both = g["cam1"]["has"] & g["cam2"]["has"] & feet_seen["cam1"] & feet_seen["cam2"]
+    obs, R = [], []
+    for c in CAMS:
+        o, p = OTHER[c], est[c]
+        if feet_both.sum() >= MIN_FAR:
+            p = p - far_basis(p, g[c]["px"]) @ far_fit(p[feet_both], g[c]["px"][feet_both], est[o][feet_both], g[o]["px"][feet_both])
+        use = g[c]["has"] & (feet_seen[c] | ~(g[o]["has"] & feet_seen[o]))
+        obs.append(np.where(use[..., None], p, np.nan))
+        R.append(noise(g[c]["C"], p, g[c]["px"], feet_seen[c]))
+    obs, R = np.stack(obs, 2), np.stack(R, 2)
+    return np.stack([smooth(obs[i], R[i], acc=acc) for i in range(len(obs))])
+
+
 def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: tuple | None = None) -> dict:
     """Per camera and box of the stretch: t, k (grid frame), conf, court, xy (box bottom on the court), person,
     kp / vis / floor of LEGS, step (ground move of the box bottom for 1 px up); C the camera centre."""
@@ -223,14 +259,15 @@ def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: 
     return out
 
 
-def grid(tab: dict, n_people: int = 10) -> tuple[list, dict]:
-    """(the people, {camera: per (person, grid frame) the box's values, `has` where there is a box})."""
+def grid(tab: dict, n_people: int = 10, people: list | None = None) -> tuple[list, dict]:
+    """(the people, {camera: per (person, grid frame) the box's values, `has` where there is a box}). The people:
+    the n_people with the most boxes, or the ones given."""
     size = {}
     for c in CAMS:
         p = tab[c + "_person"]
         for q, n in zip(*np.unique(p[p >= 0], return_counts=True)):
             size[int(q)] = size.get(int(q), 0) + int(n)
-    top = sorted(sorted(size, key=lambda q: -size[q])[:n_people])
+    top = sorted(sorted(size, key=lambda q: -size[q])[:n_people]) if people is None else sorted(people)
     K = int(max(tab[c + "_k"].max(initial=-1) for c in CAMS)) + 1
     out = {}
     for c in CAMS:
@@ -329,14 +366,11 @@ def report(tab: dict) -> None:
 
     print("3  one camera against the meeting point (positive along: farther from the camera)")
     half = np.arange(a["has"].shape[1]) < a["has"].shape[1] / 2
-    est, npx, feet_seen = {}, {}, {}
+    fit, rest = has & half, has & ~half
+    est, feet_seen, npx, height = camera_points(g, met, fit)
     for c in CAMS:
-        s = g[c]
-        fit, rest = has & half, has & ~half
-        npx[c] = fit_px(s["C"], s["box"][fit], s["step"][fit], met[fit])
-        h = min((0.03, 0.045, 0.06, 0.08, 0.10), key=lambda v: abs(np.nanmedian(split(s["C"], foot_point(s["C"], s["floor"], s["ok"], v), met)[0][fit])))
+        s, h = g[c], height[c]
         up, feet = s["box"] + npx[c] * s["step"], foot_point(s["C"], s["floor"], s["ok"], h)
-        est[c], feet_seen[c] = along_across(s["C"], up, feet), np.isfinite(feet).all(-1)
         print(f"   {c}: n fitted on the first half {npx[c]:.2f} px; scored on the second half: error median {np.nanmedian(np.linalg.norm(up - met, axis=-1)[rest]):.2f} m, "
               f"along {np.nanmedian(split(s['C'], up, met)[0][rest]):+.2f} (first half {np.nanmedian(np.linalg.norm(up - met, axis=-1)[fit]):.2f}, {np.nanmedian(split(s['C'], up, met)[0][fit]):+.2f})")
         for name, p in (("box bottom", s["box"]), (f"box bottom up {npx[c]:.2f} px", up), (f"foot joints at {h} m", feet), ("along: box up, across: feet", est[c])):
@@ -382,9 +416,9 @@ def report(tab: dict) -> None:
 
     print("7  the far side of each camera moved towards the other camera's near side (fitted on the first half)")
     feet_both = feet_seen["cam1"] & feet_seen["cam2"] & both
-    far, other = {}, {"cam1": "cam2", "cam2": "cam1"}
+    far = {}
     for c in CAMS:
-        o, fit = other[c], feet_both & half
+        o, fit = OTHER[c], feet_both & half
         W = far_fit(est[c][fit], g[c]["px"][fit], est[o][fit], g[o]["px"][fit])
         far[c] = est[c] - far_basis(est[c], g[c]["px"]) @ W
         mv, only = np.linalg.norm(far[c] - est[c], axis=-1), g[c]["has"] & ~g[o]["has"]
@@ -397,18 +431,10 @@ def report(tab: dict) -> None:
             print(f"   {name:16s} {part:11s} gap median {np.median(gp[m]):.2f}  90 % {np.percentile(gp[m], 90):.2f}  over 1 m {np.mean(gp[m] > 1):.3f} | by cam2's ground pixel: {by}")
 
     print(f"8  one filtered path per person from both cameras, {a['has'].shape[1] * DT / 60:.1f} min")
-    obs, R = [], []
-    for c in CAMS:
-        o, m = other[c], feet_both
-        p = est[c] - far_basis(est[c], g[c]["px"]) @ far_fit(est[c][m], g[c]["px"][m], est[o][m], g[o]["px"][m])     # fitted on the whole stretch
-        use = g[c]["has"] & (feet_seen[c] | ~(g[o]["has"] & feet_seen[o]))
-        obs.append(np.where(use[..., None], p, np.nan))
-        R.append(noise(g[c]["C"], p, g[c]["px"], feet_seen[c]))
-    obs, R = np.stack(obs, 2), np.stack(R, 2)
     raw, _ = path(g, est, "box")
     total = {}
     for acc in (ACC / 2, ACC, ACC * 2, ACC * 4):
-        way = np.stack([smooth(obs[i], R[i], acc=acc) for i in range(len(top))])
+        way = merged(g, est, feet_seen, acc)                         # the far sides fitted on the whole stretch
         d = np.where(seen_any[:, 1:] & seen_any[:, :-1], np.linalg.norm(way[:, 1:] - way[:, :-1], axis=-1), np.nan)
         total[acc] = np.nansum(d, 1) / 1000
         if acc == ACC:
