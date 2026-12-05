@@ -63,3 +63,20 @@ def test_pre_labels_judge_only_tracks_that_exist_together():
     who = [7, 7, 8, 9, None]
     y = bridge.truth_of(P, who, lambda a, b: {a, b} == {7, 8})
     assert y.tolist() == [1, 0, -1, -1]                                      # same track, met, never met, unknown atom
+
+
+def test_which_track_holds_two_people():
+    # atom 0 (track 7) ends at 3.0 s, atom 1 (track 8) starts at 3.5 s, and the linker joined them
+    T = [{"idx": np.arange(0, 10)}, {"idx": np.arange(10, 20)}]
+    t = np.r_[np.arange(2.1, 3.05, 0.1), np.arange(3.5, 4.45, 0.1)]
+    P, y, who = np.array([[0, 1, 5]]), np.array([0]), [7, 8]
+
+    def found(span):
+        return bridge.suspects(T, P, [0], y, who, t, span)[0]["suspects"]
+    assert found({7: (0.0, 9.0), 8: (3.5, 9.0)}) == [7]                      # 7 goes on after the link: on someone else
+    assert found({7: (0.0, 3.0), 8: (1.0, 9.0)}) == [8]                      # 8 was there before: on someone else then
+    assert found({7: (0.0, 9.0), 8: (1.0, 9.0)}) == [7, 8]
+    assert found({7: (0.0, 3.3), 8: (3.2, 9.0)}) == [7, 8]                   # they only met inside the gap: cannot tell
+    assert bridge.suspects(T, P, [0], np.array([1]), who, t, {}) == []       # a link on one track is no finding
+    T[1]["idx"] = T[1]["idx"][:5]                                            # too short an atom to accuse a track
+    assert bridge.suspects(T, P, [0], y, who, t, {7: (0.0, 9.0), 8: (3.5, 9.0)}) == []

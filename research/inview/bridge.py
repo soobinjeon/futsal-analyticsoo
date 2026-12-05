@@ -3,6 +3,7 @@
 
     python research/inview/bridge.py fit MODEL.json LABEL_DIR RUNS_DIR MATCH CLIP [CLIP ...] [--hold CLIP ...]
     python research/inview/bridge.py score MODEL.json GT_CLIP_DIR CAM VIDEO_OFFSET_S RUN_DIR [RUN_DIR ...]
+    python research/inview/bridge.py check MODEL.json LABEL_DIR RUNS_DIR MATCH CLIP [CLIP ...]
 
 The pieces to join ("atoms") are the current tracker's in-view tracklets
 (futsal.track.tracklets.conservative_tracklets): cut wherever two people come close, so each holds one person
@@ -18,6 +19,13 @@ fit    teaches the model from pre-label clip files (docs/prelabel.md) and the ru
        clip, so two tracks that never meet say nothing). --hold: clips kept out of the fit, on which the links of
        the rule below are counted at several thresholds: right, wrong, and those the pre-labels cannot judge.
 score  links the atoms of the runs and scores them on a tracking ground truth, as pieces.py does.
+check  the third check of the pre-labels (docs/prelabel.md): links the atoms of pre-labelled clips and lists every
+       link whose two atoms (each at least CHECK_LEN frames) lie on two SAM 3 tracks that exist together. Either
+       the link is wrong or a SAM 3 track changed person; of the first four looked at, three were the track, and
+       the wrong link was between two atoms of 5 frames. The track that must then hold two people
+       is the one before the link if it goes on after the link, the one after it if it was there before (both if
+       neither can be told). Writes LABEL_DIR/<match>_<clip>_links.csv (also when it is empty: the clip was
+       checked); research/prelabel/chains.py keeps the suspect tracks out of every chain.
 Linking: a pair is linked when its probability is at least P_MIN and its log odds are at least MARGIN above those
 of every rival. The rivals of the pair a, b are the other open pairs at its two ends that cannot be true together
 with it: a, c unless c starts after b has ended (then a, b, c can be one chain), and d, b unless d ended before a
@@ -39,7 +47,7 @@ for p in ("", "research/prelabel", "research/sam3_teacher", "research/bev_review
 MAX_GAP = 100                               # grid frames (10 a second)
 REACH = (1.0, 0.5)                          # box heights: the two ends lie within REACH[0] + REACH[1] * gap
 N_END, CLEAN = 10, (0.5, 40, 0.2)           # boxes in an end's picture; clean box: conf >=, height >=, IoU with others <=
-SOLID = 5                                   # frames
+SOLID, CHECK_LEN = 5, 10                    # frames
 P_MIN, MARGIN = 0.9, 2.0
 FEATURES = ["picture distance of the two ends", "picture distance of the whole atoms",
             "motion error / height", "distance / height", "|log height ratio|", "log gap", "distance / height / gap"]
@@ -190,8 +198,23 @@ def truth_of(P: np.ndarray, who: list, together) -> np.ndarray:
     return y
 
 
+def suspects(T: list[dict], P: np.ndarray, made: list, y: np.ndarray, who: list, t: np.ndarray, span: dict) -> list[dict]:
+    """The links that the pre-labels call two people, and the SAM 3 tracks that hold two people if the link is right.
+    t: time of every box of the camera; span: {track: (first, last time)}."""
+    out = []
+    for i in made:
+        a, b = int(P[i, 0]), int(P[i, 1])
+        if y[i] != 0 or min(len(T[a]["idx"]), len(T[b]["idx"])) < CHECK_LEN:
+            continue
+        ta, tb = float(t[T[a]["idx"][-1]]), float(t[T[b]["idx"][0]])
+        hit = [k for k, on in ((who[a], span[who[a]][1] > tb), (who[b], span[who[b]][0] < ta)) if on]
+        out.append({"before_track": who[a], "before_until_s": round(ta, 3), "after_track": who[b], "after_from_s": round(tb, 3),
+                    "suspects": hit or [who[a], who[b]]})
+    return out
+
+
 def labelled(labels: Path, runs: Path, match: str, clip: str) -> list:
-    """[(camera, atoms, P, X, y)] of one pre-labelled clip."""
+    """[(camera, atoms, P, X, y, who, time of every box, {track: (first, last time)})] of one pre-labelled clip."""
     from build import load
     from measure import load_window
     cams, out = load_window(runs / clip)[2], []
@@ -199,8 +222,10 @@ def labelled(labels: Path, runs: Path, match: str, clip: str) -> list:
     for cam in sorted(cams):
         T = atoms(cams, cam)
         P, X = pairs(T)
-        who, together = sam_people(T, cams[cam].t, cams[cam].xyxy, lab[cam])
-        out.append((cam, T, P, X, truth_of(P, who, together)))
+        d = lab[cam]
+        who, together = sam_people(T, cams[cam].t, cams[cam].xyxy, d)
+        span = {int(k): (float(d["t"][d["track"] == k].min()), float(d["t"][d["track"] == k].max())) for k in np.unique(d["track"][d["track"] >= 0])}
+        out.append((cam, T, P, X, truth_of(P, who, together), who, cams[cam].t, span))
     return out
 
 
@@ -210,8 +235,8 @@ def main():
         hold = a[a.index("--hold") + 1:] if "--hold" in a else []
         clips = a[4:a.index("--hold")] if "--hold" in a else a[4:]
         data = {clip: labelled(Path(a[1]), Path(a[2]), a[3], clip) for clip in clips + hold}
-        X = np.concatenate([X[y >= 0] for clip in clips for _, _, _, X, y in data[clip]])
-        y = np.concatenate([y[y >= 0] for clip in clips for *_, y in data[clip]])
+        X = np.concatenate([X[y >= 0] for clip in clips for _, _, _, X, y, *_ in data[clip]])
+        y = np.concatenate([y[y >= 0] for clip in clips for _, _, _, _, y, *_ in data[clip]])
         model = fit_logistic(X, y)
         Path(a[0]).write_text(json.dumps(model, indent=1), encoding="utf-8")
         print(f"fit on {len(clips)} clips: {int((y == 1).sum())} pairs of one person, {int((y == 0).sum())} of two people")
@@ -221,7 +246,7 @@ def main():
             print(f"held out {clip}: links at (P_MIN, MARGIN) -> right / wrong / the pre-labels cannot tell; solid atoms -> chains")
             for p_min, margin in ((0.5, 0.5), (0.5, 1.0), (0.5, 2.0), (0.9, 0.5), (0.9, 1.0), (0.9, 2.0), (0.9, 3.0), (0.98, 2.0)):
                 n, atoms_, chains_ = Counter(), 0, 0
-                for _, T, P, X, y in data[clip]:
+                for _, T, P, X, y, *_ in data[clip]:
                     chain, made = link(T, P, prob(model, X), p_min, margin)
                     n.update(y[made].tolist())
                     ok = [i for i, A in enumerate(T) if A["solid"]]
@@ -248,6 +273,25 @@ def main():
         for name, pp in (("atoms", before), ("linked", parts)):
             print(name)
             print("\n".join(report(truth.gt, truth.tracks(pp)[0]).split("\n")[1:-1]))
+    elif mode == "check":
+        import csv
+        model, total = json.loads(Path(a[0]).read_text(encoding="utf-8")), Counter()
+        for clip in a[4:]:
+            rows = []
+            for cam, T, P, X, y, who, t, span in labelled(Path(a[1]), Path(a[2]), a[3], clip):
+                p = prob(model, X)
+                made = link(T, P, p)[1]
+                total.update(y[made].tolist())
+                found = suspects(T, P, made, y, who, t, span)
+                rows += [{"camera": cam, **{k: v for k, v in r.items() if k != "suspects"}, "suspects": " ".join(map(str, r["suspects"]))} for r in found]
+            with open(Path(a[1]) / f"{a[3]}_{clip}_links.csv", "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, ["camera", "before_track", "before_until_s", "after_track", "after_from_s", "suspects"])
+                w.writeheader()
+                w.writerows(rows)
+            print(f"{a[3]}_{clip}: {len(rows)} links across two SAM 3 tracks that exist together"
+                  + "".join(f"\n   {r['camera']} track {r['before_track']} until {r['before_until_s']:.1f} s = track {r['after_track']} from "
+                            f"{r['after_from_s']:.1f} s; holds two people: {r['suspects']}" for r in rows))
+        print(f"all clips: links on one SAM 3 track {total[1]}, across two that exist together {total[0]}, the pre-labels cannot tell {total[-1]}")
     else:
         raise SystemExit(__doc__)
 
