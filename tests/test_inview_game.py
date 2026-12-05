@@ -62,7 +62,7 @@ def test_the_path_follows_the_person_and_bridges_only_short_gaps():
     assert top == [3, 5] and xy.shape == (2, K, 2)
     assert np.isfinite(xy[0, 100:115]).all() and np.isnan(xy[0, 300:340]).all() and np.isfinite(xy[0, 340:]).all()
     assert np.nanmax(np.linalg.norm(xy[0] - true, axis=1)) < 0.05
-    assert fitted["box_up_px"] == {"cam1": 0.0, "cam2": 0.0} and fitted["both_cameras"] == 1.0
+    assert fitted["box_moved_m_px"] == {"cam1": (0.0, 0.0), "cam2": (0.0, 0.0)} and fitted["both_cameras"] == 1.0
 
 
 def test_tracks_file_has_one_row_per_person_and_no_team():
@@ -72,3 +72,12 @@ def test_tracks_file_has_one_row_per_person_and_no_team():
     assert d["n_frames"] == K and d["fps"] == 10.0 and d["start"] == 120.0 and d["court"] == {"length": 40.0, "width": 20.0}
     assert [(p["id"], p["team"]) for p in d["players"]] == [(3, "?"), (5, "?")]
     assert abs(d["players"][0]["stats"]["distance_m"] - 0.1 * (K - 1) * np.hypot(0.5, 0.2)) < 0.3
+
+
+def test_a_cut_keeps_the_clock():
+    K = 300
+    top, xy, _ = game.paths(_table({3: _walk(K, (10, 5), (0.5, 0.2))}, K), 20)
+    part = game.cut(game.trackset(top, xy, start=120.0), 125.0, 130.0)
+    assert part.n_frames == 50 and part.start == 125.0
+    assert np.allclose(part.players[0].xy, xy[0, 50:100], equal_nan=True)
+    assert game.cut(game.trackset(top, xy, start=120.0), 100.0, 121.0).start == 120.0      # before the stretch: from its start

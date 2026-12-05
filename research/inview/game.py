@@ -4,6 +4,7 @@ docs/bev-review.md section 6).
     python research/inview/game.py MODEL.json HEAD.npz LABEL_DIR RUNS_DIR MATCH OUT_DIR CLIP [CLIP ...]
                                    [--pose POSE_DIR NAME] [--min-seconds 60]
     python research/inview/game.py --load TABLE.npz OUT_DIR [--min-seconds 60]
+    python research/inview/game.py video OUT_DIR RUNS_DIR FROM_S TO_S CLIP [CLIP ...]
 
 The first assembly of the new tracking from end to end, for looking at: the analysis runs RUNS_DIR/CLIP of
 consecutive clips are taken as one stretch,
@@ -17,8 +18,12 @@ the 2D viewer opens:  python -m service.view OUT_DIR
     stand at the line all game are left out); its number is the linker's;
   - a place is given where a camera sees the person, and through gaps of up to GAP_S seconds (the filter's path);
   - there are no teams and no ball yet (team "?").
---load takes the table of boxes that feet.py --save wrote instead of the runs. The file holds people's places:
-OUT_DIR belongs outside the repository.
+--load takes the table of boxes that feet.py --save wrote instead of the runs.
+video   the pipeline's check video (futsal.viz.trackview) of the seconds FROM_S..TO_S on cam1's clock, from
+        OUT_DIR/tracks.json and the detections of the runs RUNS_DIR/CLIP that cover them: both cameras' pictures
+        with each person's number on the box nearest to where its place falls in that picture (a circle where there
+        is no box), and the 2D map below. Writes OUT_DIR/check_<from>-<to>.mp4.
+tracks.json holds people's places and the video shows people: OUT_DIR belongs outside the repository.
 """
 import json
 import sys
@@ -68,13 +73,13 @@ def paths(tab: dict, min_s: float = 60.0) -> tuple[list, np.ndarray, dict]:
     a, b = g["cam1"], g["cam2"]
     met = feet.standing(a["C"], a["floor"], a["ok"], b["C"], b["floor"], b["ok"])[..., :2]
     has = np.isfinite(met).all(-1)
-    est, feet_seen, npx, height = feet.camera_points(g, met, has)
+    est, feet_seen, shift, height = feet.camera_points(g, met, has)
     way = feet.merged(g, est, feet_seen)
     seen = a["has"] | b["has"]
     xy = np.where(shown(seen, int(GAP_S * RATE))[..., None], way, np.nan)
     both = a["has"] & b["has"]
     return top, xy, {"people": len(top), "person_frames": int(seen.sum()), "both_cameras": round(float(both.sum() / max(seen.sum(), 1)), 3),
-                     "meeting_points": int(has.sum()), "box_up_px": npx, "foot_height_m": height}
+                     "meeting_points": int(has.sum()), "box_moved_m_px": shift, "foot_height_m": height}
 
 
 def trackset(top: list, xy: np.ndarray, start: float = 0.0) -> TrackSet:
@@ -84,8 +89,41 @@ def trackset(top: list, xy: np.ndarray, start: float = 0.0) -> TrackSet:
     return ts
 
 
+def cut(ts: TrackSet, t0: float, t1: float) -> TrackSet:
+    """The seconds t0..t1 (on the clock of ts.start) of a track set."""
+    k0, k1 = max(int(round((t0 - ts.start) * ts.fps)), 0), min(int(round((t1 - ts.start) * ts.fps)), ts.n_frames)
+    return TrackSet(length=ts.length, width=ts.width, fps=ts.fps, start=ts.start + k0 / ts.fps,
+                    players=[PlayerTrack(id=p.id, team=p.team, xy=p.xy[k0:k1], name=p.name) for p in ts.players])
+
+
+def check_video(out: Path, runs: Path, clips: list, t0: float, t1: float, log=print) -> Path:
+    from futsal.detect import person as detect
+    from futsal.geometry.court import Court
+    from futsal.pipeline.match import load_team_calibration
+    from futsal.viz import trackview
+    ts = cut(TrackSet.load(str(out / "tracks.json")), t0, t1)
+    covering = []
+    for clip in clips:
+        s = json.loads((runs / clip / "summary.json").read_text(encoding="utf-8"))
+        if s["window_cam1_s"][0] < t1 and s["window_cam1_s"][1] > t0:
+            covering.append((clip, s))
+    if not covering or not ts.n_frames:
+        sys.exit(f"no run of {clips} and no frame of tracks.json between {t0} and {t1} s")
+    s = covering[0][1]
+    videos = s["inputs"]["videos"]
+    cals = {cam: load_team_calibration(i + 1, v, log=lambda m: None) for i, (cam, v) in enumerate(videos.items())}
+    dets = {cam: [d for clip, _ in covering for d in detect.load(str(runs / clip / f"det_{cam}.json"))[0]] for cam in videos}
+    path = out / f"check_{t0:g}-{t1:g}.mp4"
+    trackview.render(str(path), videos, cals, {cam: tuple(o) for cam, o in s["offsets"].items()}, ts, dets,
+                     Court(ts.length, ts.width), ts.start, [], log=log)
+    return path
+
+
 def main():
     a = sys.argv[1:]
+    if a[:1] == ["video"]:
+        print("->", check_video(Path(a[1]), Path(a[2]), a[5:], float(a[3]), float(a[4])))
+        return
     min_s, pose = 60.0, None
     if "--min-seconds" in a:
         i = a.index("--min-seconds")
@@ -94,14 +132,14 @@ def main():
         i = a.index("--pose")
         pose, a = (a[i + 1], a[i + 2]), a[:i] + a[i + 3:]
     if a[:1] == ["--load"]:
-        tab, out, start = dict(np.load(a[1])), Path(a[2]), 0.0
+        tab, out = dict(np.load(a[1])), Path(a[2])
     else:
         import bridge
         bridge.HEAD = dict(np.load(a[1]))
         tab = feet.table(json.loads(Path(a[0]).read_text(encoding="utf-8")), Path(a[2]), Path(a[3]), a[4], a[6:], pose)
-        out, start = Path(a[5]), float(a[6].split("-")[0])
+        out = Path(a[5])
     top, xy, fitted = paths(tab, min_s)
-    ts = trackset(top, xy, start)
+    ts = trackset(top, xy, float(tab.get("start", 0.0)))             # tables written before `start` was kept began at 0
     out.mkdir(parents=True, exist_ok=True)
     ts.dump(str(out / "tracks.json"))
     print(json.dumps(fitted, ensure_ascii=False))
