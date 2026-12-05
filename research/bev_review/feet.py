@@ -233,8 +233,8 @@ def merged(g: dict, est: dict, feet_seen: dict, acc: float = ACC) -> np.ndarray:
 
 def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: tuple | None = None) -> dict:
     """Per camera and box of the stretch: t, k (grid frame), conf, court, xy (box bottom on the court), person,
-    kp / vis / floor of LEGS, step (ground move of the box bottom for 1 px up); C the camera centre. `start`: cam1's
-    clock at grid frame 0."""
+    joints / jvis (all 23 joints in the picture: x, y, score; seen 1, hidden 0, none -1), kp / vis / floor of LEGS,
+    step (ground move of the box bottom for 1 px up); C the camera centre. `start`: cam1's clock at grid frame 0."""
     import ident
     import xview
     from build import load
@@ -249,14 +249,14 @@ def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: 
     out = {"start": np.float64(loaded[0][0])}                        # cam1's clock at grid frame 0, s
     for cam in sorted(cams):
         c, n, at = cams[cam], len(cams[cam].conf), 0
-        kp, vis = np.full((n, len(LEGS), 3), np.nan, np.float32), np.full((n, len(LEGS)), -1, np.int8)
+        joints, jvis = np.full((n, 23, 3), np.nan, np.float32), np.full((n, 23), -1, np.int8)
         floor, step = np.full((n, len(LEGS), 2), np.nan, np.float32), np.full((n, 2), np.nan, np.float32)
         for clip, (_, one) in zip(clips, loaded):
             if pose:                                                 # one row per box of the run, as the detection file
                 k = np.load(Path(pose[0]) / f"{match}_{clip}_{pose[1]}_{cam}.npy")
                 assert len(k) == len(one[cam].conf), "pose file and detection file differ"
-                kp[at:at + len(k)] = k[:, LEGS]
-                vis[at:at + len(k)] = np.where(np.isfinite(k[:, LEGS, 2]), k[:, LEGS, 2] >= MIN_SCORE, -1)
+                joints[at:at + len(k)] = k
+                jvis[at:at + len(k)] = np.where(np.isfinite(k[:, :, 2]), k[:, :, 2] >= MIN_SCORE, -1)
                 at += len(k)
                 continue
             d = load(labels / f"{match}_{clip}.npz")[1][cam]
@@ -266,8 +266,9 @@ def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: 
             row = {key(d["t"][i], d["box"][i]): i for i in np.flatnonzero(d["src"] == 0)}
             r = np.array([row.get(key(t, b), -1) for t, b in zip(one[cam].t, one[cam].xyxy)], int)
             idx = at + np.flatnonzero(r >= 0)
-            kp[idx], vis[idx] = d["kp"][r[r >= 0]][:, LEGS], d["vis"][r[r >= 0]][:, LEGS]
+            joints[idx], jvis[idx] = d["kp"][r[r >= 0]], d["vis"][r[r >= 0]]
             at += len(r)
+        kp, vis = joints[:, LEGS], jvis[:, LEGS]
         for rows in c.by_k.values():                                 # one calibration per frame
             cal = calibration_at(c.cal, float(c.t[rows[0]]))
             if cal is None:
@@ -279,7 +280,8 @@ def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: 
                 floor[j] = cal.to_pitch(kp[j][:, :, :2].reshape(-1, 2).astype(float)).reshape(len(j), len(LEGS), 2)
         C, _ = rays.centre_from_calibration(calibration_at(c.cal, float(np.median(c.t))))
         for name, v in (("t", c.t), ("k", c.k), ("conf", c.conf.astype(np.float32)), ("court", c.in_court), ("xy", c.xy_raw.astype(np.float32)),
-                        ("person", person[cam]), ("kp", kp), ("vis", vis), ("floor", floor), ("step", step), ("C", C)):
+                        ("person", person[cam]), ("joints", joints), ("jvis", jvis), ("kp", kp), ("vis", vis), ("floor", floor),
+                        ("step", step), ("C", C)):
             out[f"{cam}_{name}"] = v
     return out
 

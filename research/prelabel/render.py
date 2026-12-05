@@ -22,9 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import CAMS, load  # noqa: E402
 
 from futsal import paths  # noqa: E402
+from futsal.viz.trackview import SKELETON as EDGES  # noqa: E402
 
-EDGES = [(0, 1), (0, 2), (1, 3), (2, 4), (5, 6), (5, 7), (7, 9), (6, 8), (8, 10), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15),
-         (12, 14), (14, 16), (15, 17), (15, 18), (15, 19), (16, 20), (16, 21), (16, 22)]
 WHY = {1: "M", 2: "R", 4: "T", 8: "D"}
 GREY, RED, BAR = (150, 150, 150), (40, 40, 255), 44
 
