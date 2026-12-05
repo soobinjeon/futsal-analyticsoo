@@ -20,6 +20,9 @@ What is different from the two-minute clips of agree.py:
            on the floor) is not the ball of the game, and its ray crosses the other camera's rays somewhere over the
            court: with a still thing of the other camera always at the same place in the air, with the real ball
            wherever it passes that ray. A pair with such a box in either camera is left out.
+  hanging  nothing stays at one place in the air: a ball thrown straight up is within half a metre of its top for 0.6 s.
+           Pairs at a place above HANG[0] m where pairs are found for a second (HANG) are two still things that the
+           rule above did not know yet (a lamp that has just come on), and are left out for that time.
 Then as agree.py: pairs whose rays meet, of a ball's size; places off the court where pairs stay are spare balls;
 one chain through the recording (agree.follow).
 
@@ -49,6 +52,7 @@ NEAR = 90.0                      # px a ball can move between two frames of one 
 LIKE = (0.6, 1.7)                # size of the box after against the box before, to be the same thing
 STEP_S = 0.1                     # two frames of a camera further apart than this are not joined
 STAY = (12, 60.0, 0.5, 0.1)      # cells of (px) with a candidate of conf >= [3] in at least [2] of the frames of [1] s
+HANG = (0.5, 1.0, 2.0)           # pairs above (m) in one cell of agree.STILL[0] m in at least (s) of the frames of (s)
 
 
 def results(files: list, pts: np.ndarray, low: float = agree.LOW) -> tuple[np.ndarray, list]:
@@ -162,11 +166,41 @@ def moving_pairs(found: list, times: np.ndarray, shift: float, stay1: set, stay2
             for k, f in enumerate(found)]
 
 
-def chain_of(found: list, fps: float) -> tuple[list, np.ndarray, list]:
-    """(the chain as agree.follow gives it, the spare balls' places, the pairs it was taken from)."""
+def hanging(found: list, fps: float) -> list:
+    """[(place (3,), first frame, last frame)] where pairs stay in the air: see HANG."""
+    high, stay_s, of_s = HANG
+    cells = {}
+    for k, items in enumerate(found):
+        for cell in {tuple(np.floor(X / agree.STILL[0]).astype(int)) for X, _, _ in items if X[2] > high}:
+            cells.setdefault(cell, []).append(k)
+    n, out = max(int(stay_s * fps), 2), []
+    for cell, ks in cells.items():
+        ks = np.array(ks)
+        if len(ks) < n:
+            continue
+        first = np.flatnonzero(ks[n - 1:] - ks[:len(ks) - n + 1] <= of_s * fps)       # n frames within of_s start here
+        if not len(first):
+            continue
+        place = (np.array(cell) + 0.5) * agree.STILL[0]
+        k0, k1 = ks[first[0]], ks[first[0] + n - 1]
+        for i in first[1:]:
+            if ks[i] > k1:
+                out.append((place, int(k0), int(k1)))
+                k0 = ks[i]
+            k1 = ks[i + n - 1]
+        out.append((place, int(k0), int(k1)))
+    return out
+
+
+def chain_of(found: list, fps: float) -> tuple[list, np.ndarray, list, list]:
+    """(the chain as agree.follow gives it, the spare balls' places, the pairs it was taken from, hanging())."""
     spare = agree.lying_places(found, fps)
     kept = [[it for it in f if not len(spare) or np.linalg.norm(spare - it[0][:2], axis=1).min() > agree.STILL[0]] for f in found]
-    return agree.follow(kept, fps), spare, kept
+    hang = hanging(kept, fps)
+    for place, k0, k1 in hang:
+        for k in range(max(k0 - int(fps), 0), min(k1 + int(fps) + 1, len(kept))):
+            kept[k] = [it for it in kept[k] if np.linalg.norm(place - it[0]) > agree.STILL[0]]
+    return agree.follow(kept, fps), spare, kept, hang
 
 
 def picture_results(files: list, where, times: dict) -> dict:
@@ -229,13 +263,15 @@ def main():
     n_moving = np.array([len(f) for f in found])
     print(f"spots of the picture where candidates stay: {len({c[1:] for c in stay1})} in cam1, {len({c[1:] for c in stay2})} in cam2; "
           f"{n_pairs.sum() - n_moving.sum()} pairs with a box there left out, {((n_pairs > 0) & (n_moving == 0)).sum()} frames lose every pair")
-    chain, spare, kept = chain_of(found, fps)
+    chain, spare, kept, hang = chain_of(found, fps)
     starts = sum(not link for _, _, link in chain)
     known = np.zeros(len(found), bool)
     known[[k for k, _, _ in chain]] = True
     edge = np.flatnonzero(np.diff(np.concatenate([[0], (~known).astype(int), [0]])))
     gaps = (edge[1::2] - edge[::2]) / fps if len(edge) else np.zeros(1)
     print(f"spare balls off the court: {len(spare)} place(s) {np.round(spare, 1).tolist()}")
+    print(f"places in the air where pairs stay: {len(hang)} time(s), {sum(k1 - k0 + 1 for _, k0, k1 in hang) / fps:.0f} s in all, "
+          f"at {sorted({tuple(np.round(p, 1).tolist()) for p, _, _ in hang})[:8]}")
     print(f"the chain: {len(chain)} pairs in {starts} stretches, a 3D place in {known.mean():.0%} of the frames; without one: "
           f"{len(gaps)} stretches, longest {gaps.max():.1f} s, {gaps[gaps > 1].sum() / (len(found) / fps):.0%} of the time in stretches over 1 s")
     rows = [(k0 + k, *kept[k][i], link) for k, i, link in chain]

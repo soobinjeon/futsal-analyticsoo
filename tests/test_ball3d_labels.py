@@ -101,3 +101,20 @@ def test_a_pair_with_a_box_where_candidates_stay_is_left_out():
     kept = game.moving_pairs(found, times, 0.0, stay1, stay2)
     assert [len(f) for f in kept] == [i % 2 for i in range(n)]
     assert all(it[2][1][0] != b2[0][0][0] for f in kept for it in f)
+
+
+def test_pairs_that_stay_at_one_place_in_the_air_are_left_out_for_that_time():
+    """Two lamps give a pair 2.6 m up for 3 s; a ball flies through the same place a minute later."""
+    game = labels.game
+    lamp, n = np.array([17.1, 6.2, 2.6]), 2400
+    found = [[] for _ in range(n)]
+    for k in range(300, 390):
+        found[k] = [(lamp + 0.01 * (k % 3), 0.5, None)] if k % 4 else []           # not in every frame
+    for k in range(n):                                                             # the game's ball rolls on the floor
+        found[k].append((np.array([5.0 + 0.01 * k, 10.0, 0.11]), 0.6, None))
+    found[2200].append((lamp.copy(), 0.6, None))                                   # a shot passes the place
+    hang = game.hanging(found, 30.0)
+    assert len(hang) == 1 and np.linalg.norm(hang[0][0] - lamp) < 0.5 and 300 <= hang[0][1] <= 310 and 380 <= hang[0][2] <= 389
+    chain, _, kept, _ = game.chain_of(found, 30.0)
+    assert all(it[0][2] < 0.5 for f in kept[280:410] for it in f) and len(kept[2200]) == 2
+    assert len(chain) == n
