@@ -360,7 +360,13 @@ v5의 후보(0.3 이상)를 고친 사슬에 넣어 10/8의 라벨을 다시 만
 - **사슬과 라벨에서는 정답으로 가릴 수 없습니다.** v6는 같은 하한에서 맞춤도 오검출도 많고, 오검출 수를 맞추면(v6 0.5와 v5 0.3: 11개) 맞춤이 239와 242로 같습니다.
 - **그런데 "오검출"의 대부분은 정답에 없는 진짜 공입니다.** v6 라벨(하한 0.3)의 오검출 29개를 그림으로 보면 20개쯤이 또렷이 보이거나 반쯤 가린 공이고, 3개는 공 바로 옆으로 어긋난 박스이며, 틀린 것은 4~6개(조끼, 다리, 신발)입니다. v5의 17개 중에서도 틀린 것은 4~5개입니다. 틀린 수가 같다면 v6가 공을 20개쯤 더 찾은 것입니다(확대한 조각을 눈으로 본 것이라 어림값).
 - **정답의 한계:** 정답은 SAM 3와 옛 모델이 낸 후보를 사람이 확인한 것입니다(확인 317개 + 손으로 더한 23개). 480장 중 113장은 후보가 없었고, 거기서 발 밑의 작은 공은 빠지기 쉽습니다. 새 모델이 옛 모델보다 나아질수록 이 정답은 정밀도를 낮게 잽니다.
-- 새 모델들이 찾았는데 정답과 다른 박스 145개(111장)를 확인하는 페이지를 만들어 두었습니다(`FUTSAL_DATA/datasets/ball_gt_1103/review_more.html`, 기존 검수 페이지와 같은 방식). 확인이 끝나면 정답에 더해 다시 채점합니다.
+- **정답 보강 (`training/ball/gt_more.py`):** v5·v6가 찾았는데(문턱 0.4, 사슬의 라벨 포함) 정답과 다른 박스 145개(111장)를 확인하는 페이지를 만들었습니다(`FUTSAL_DATA/datasets/ball_gt_1103/review_more.html`, 처음 검수 때와 같은 화면: 박스를 눌러 공 / 공 아님). 저장한 `gt_review_more.json`을 `gt_more merge`로 정답에 합치고 다시 채점합니다.
+
+```bash
+python -m training.ball.seq.score MODEL.pt GT_DIR CACHE_DIR --boxes BOXES.csv        # 모델이 정답 사진마다 낸 박스
+python -m training.ball.gt_more page  GT_DIR v5=BOXES5.csv v6=BOXES6.csv [--low 0.4]   # GT_DIR/review_more.html
+python -m training.ball.gt_more merge GT_DIR gt_review_more.json [--write]             # 바뀌는 것을 보여 주고, --write면 gt_1103.csv에 씀
+```
 - **v6를 지금의 모델로 둡니다** (`configs/models.toml`의 `ball_seq`).
 
 ### 한계와 다음
