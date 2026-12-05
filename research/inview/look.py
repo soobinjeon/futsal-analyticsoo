@@ -1,6 +1,6 @@
 """A recording's own appearance head on the frozen ReID vectors, taught without labels (docs/inview-linker.md).
 
-    python research/inview/look.py HEAD.npz MODEL.json RUN_DIR [RUN_DIR ...] [--hold RUN_DIR ...]
+    python research/inview/look.py HEAD.npz MODEL.json RUN_DIR [RUN_DIR ...] [--hold RUN_DIR ...] [--head HEAD0.npz]
 
 The pipeline's ReID model tells the two teams apart but hardly two team mates in the same bib. A small network
 (512 -> HIDDEN -> OUT, unit length) re-weights its vectors for this recording. What it learns from needs no person:
@@ -10,6 +10,9 @@ One training step is one moment of one run: every group with a box of one camera
 MIN_CLEAN clean boxes) gives PER boxes from anywhere in its life in either camera; the loss pulls boxes of a group
 together and pushes the groups of that moment apart (supervised contrastive, temperature TEMP). Groups that never
 meet are never pushed apart, since they can be one person.
+--head: a second round. The groups are made with the head HEAD0.npz (MODEL.json is then the pair model that was fit
+with it): with a head the linker cuts the chains and tracklets that hold two people, so the new head is not told
+that those two are one, and longer chains meet more other people to be told apart from.
 --hold: runs kept out of the training. For them and for the training runs it prints how well the vectors tell
 "same group, >= 2 s apart" from "two groups of one moment" (AUC), for all pairs and for pairs of one team, before
 and after the head.
@@ -127,6 +130,10 @@ def train(runs: list, seed: int = 0, log=print) -> dict:
 
 def main():
     a = sys.argv[1:]
+    if "--head" in a:
+        i = a.index("--head")
+        bridge.HEAD = dict(np.load(a[i + 1]))
+        a = a[:i] + a[i + 2:]
     hold = a[a.index("--hold") + 1:] if "--hold" in a else []
     runs = a[2:a.index("--hold")] if "--hold" in a else a[2:]
     model = json.loads(Path(a[1]).read_text(encoding="utf-8"))

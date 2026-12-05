@@ -116,3 +116,28 @@ def test_after_a_cut_the_freed_end_goes_to_its_own_piece(monkeypatch):
     monkeypatch.setattr(bridge, "HEAD", {})
     chain, made = bridge.chains(T, P, p)
     assert chain.tolist() == [0, 1, 0] and made == [0]
+
+
+def test_a_tracklet_whose_look_changes_is_cut_there():
+    red, blue = [1.0, 0.0], [0.0, 1.0]
+    # 12 boxes of red, 3 boxes in which the two overlap (not clean), 9 boxes of blue
+    vec = np.array([red] * 12 + [[0.7, 0.7]] * 3 + [blue] * 9)
+    clean = np.array([True] * 12 + [False] * 3 + [True] * 9)
+    got = bridge.parts(vec, clean, most=0.3)
+    assert [r.tolist() for r in got] == [list(range(12)), [12, 13, 14], list(range(15, 24))]
+    assert [r.tolist() for r in bridge.parts(vec[:12], clean[:12], most=0.3)] == [list(range(12))]      # one look: one part
+    assert [r.tolist() for r in bridge.parts(vec[:3], np.zeros(3, bool), most=0.3)] == [[0, 1, 2]]        # no clean box at all
+    # two boxes of another look at the end are too few to tell: a side needs LOOK_MIN_N boxes
+    assert len(bridge.parts(np.array([red] * 12 + [blue] * 2), np.ones(14, bool), most=0.3)) == 1
+    three = bridge.parts(np.array([red] * 8 + [blue] * 8 + [[-1.0, 0.0]] * 8), np.ones(24, bool), most=0.3)
+    assert [r.tolist() for r in three] == [list(range(8)), list(range(8, 16)), list(range(16, 24))]
+
+
+def test_sides_that_look_alike_after_all_are_put_together_again():
+    red, blue = np.array([1.0, 0.0]), np.array([0.0, 1.0])
+    # A A B with a slightly odd first piece: the largest distance is A | A B, the second cut is A | B
+    look = np.array([[0.9, -0.44]] * 6 + [red] * 6 + [blue] * 30)
+    assert bridge.breaks(look, np.ones(len(look), int), most=0.3) == [12]
+    assert bridge.breaks(look[:12], np.ones(12, int), most=0.3) == []
+    assert bridge.breaks(np.array([red * 20, red * 3, blue * 8]), np.array([20, 3, 8]), most=0.3) == [2]   # pieces of many boxes
+    assert bridge.breaks(np.array([red * 20, blue * 4]), np.array([20, 4]), most=0.3) == []            # a side of 4 boxes

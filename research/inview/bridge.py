@@ -103,8 +103,58 @@ def overlap(c) -> np.ndarray:
     return over
 
 
+def breaks(look: np.ndarray, n: np.ndarray, most: float | None = None, least: int = LOOK_MIN_N) -> list[int]:
+    """Where a row of pieces changes its look: every j such that pieces j - 1 and j lie on two sides. look: per
+    piece the sum of the head's vectors of its clean boxes, n: how many those are. The row is cut where all before
+    and all after look most unlike, if that is more than `most` (LOOK_CUT when None; cosine distance of the two
+    sums) with at least `least` clean boxes on each side, and the two sides are looked at again. Two neighbouring
+    sides that are not unlike after all are then put together again: a row A A B is cut A | A B when that happens
+    to be its largest distance, and then A | B."""
+    most = LOOK_CUT if most is None else most
+    if len(n) < 2:
+        return []
+    look = np.asarray(look, float).reshape(len(n), -1)
+    S, N = np.vstack([np.zeros(look.shape[1]), np.cumsum(look, axis=0)]), np.r_[0, np.cumsum(n)]
+
+    def far(a, j, b):                                                # pieces a..j-1 against pieces j..b-1, for every j given
+        u, v = S[j] - S[a], S[b] - S[j]
+        return 1 - (u * v).sum(-1) / np.maximum(np.linalg.norm(u, axis=-1) * np.linalg.norm(v, axis=-1), 1e-9)
+    cuts, todo = [], [(0, len(n))]
+    while todo:
+        a, b = todo.pop()
+        js = np.arange(a + 1, b)
+        js = js[(N[js] - N[a] >= least) & (N[b] - N[js] >= least)]
+        if len(js):
+            d = far(a, js, b)
+            if d.max() > most:
+                j = int(js[d.argmax()])
+                cuts.append(j)
+                todo += [(a, j), (j, b)]
+    while cuts:
+        cuts.sort()
+        edge = [0] + cuts + [len(n)]
+        d = [float(far(edge[k], edge[k + 1], edge[k + 2])) for k in range(len(cuts))]
+        if min(d) > most:
+            break
+        cuts.pop(int(np.argmin(d)))
+    return cuts
+
+
+def parts(vec: np.ndarray, clean: np.ndarray, most: float | None = None, least: int = LOOK_MIN_N) -> list[np.ndarray]:
+    """A tracklet cut where its look changes (breaks, over its clean boxes): [rows of its boxes], in order. vec: the
+    head's vector per box. The boxes between two looks (after the last clean box of one, before the first of the
+    next: the moment the two people overlap) are a part of their own, which belongs to neither."""
+    good = np.flatnonzero(clean & (np.abs(vec).sum(1) > 0))
+    out, start = [], 0
+    for j in breaks(vec[good], np.ones(len(good), int), most, least):   # good[j - 1] ends one look, good[j] starts the next
+        out += [np.arange(start, good[j - 1] + 1), np.arange(good[j - 1] + 1, good[j])]
+        start = good[j]
+    return [r for r in out + [np.arange(start, len(vec))] if len(r)]
+
+
 def atoms(cams: dict, cam: str, rate: float = 10.0) -> list[dict]:
-    """The tracklets of a camera. HEAD (look.py) replaces the ReID vectors in their pictures, not in how they are cut."""
+    """The tracklets of a camera. HEAD (look.py) replaces the ReID vectors in their pictures, and a tracklet whose
+    look changes is cut there (parts): the tracker's tracklet can pass from one person to another who walks by."""
     from futsal.track.tracklets import conservative_tracklets
     c = cams[cam]
     over = overlap(c)
@@ -116,8 +166,9 @@ def atoms(cams: dict, cam: str, rate: float = 10.0) -> list[dict]:
     for tr in conservative_tracklets(cams, cam, rate):
         ks = np.array(sorted(tr))
         idx = np.array([tr[k].boxes[0][1] for k in ks])
-        out.append(atom(ks, idx, c.xyxy[idx].astype(float), reid[idx],
-                        (c.conf[idx] >= CLEAN[0]) & (c.h[idx] >= CLEAN[1]) & (over[idx] <= CLEAN[2])))
+        clean = (c.conf[idx] >= CLEAN[0]) & (c.h[idx] >= CLEAN[1]) & (over[idx] <= CLEAN[2])
+        for r in parts(reid[idx], clean) if HEAD is not None else [np.arange(len(ks))]:
+            out.append(atom(ks[r], idx[r], c.xyxy[idx[r]].astype(float), reid[idx[r]], clean[r]))
     return out
 
 
@@ -196,35 +247,19 @@ def link(T: list[dict], P: np.ndarray, p: np.ndarray, p_min: float = P_MIN, marg
 
 def cut(T: list[dict], P: np.ndarray, made: list, most: float | None = None, least: int = LOOK_MIN_N) -> tuple[np.ndarray, list]:
     """The chains of the linked rows `made`, each looked at as a whole: (chain id per atom, the rows kept). A chain is
-    cut at the link where the mean picture of all its clean boxes before the link and that of all after it are most
-    unlike, if their cosine distance is above `most` (LOOK_CUT when None) and each side has `least` clean boxes;
-    the two parts are looked at again."""
-    most = LOOK_CUT if most is None else most
+    cut at the links where its look changes (breaks, over its atoms)."""
     nxt = {int(P[i, 0]): (int(P[i, 1]), i) for i in made}
     chain, kept = np.arange(len(T)), []
-    todo = []
     for a in set(range(len(T))) - {b for b, _ in nxt.values()}:
         seq, rows = [a], []
         while seq[-1] in nxt:
             b, i = nxt[seq[-1]]
             seq.append(b)
             rows.append(i)
-        todo.append((seq, rows))
-    while todo:
-        seq, rows = todo.pop()
-        if rows:
-            S, N = np.cumsum([T[a]["look"] for a in seq], axis=0), np.cumsum([T[a]["n"] for a in seq])
-            d = np.full(len(rows), -np.inf)
-            for j in range(len(rows)):
-                if N[j] >= least and N[-1] - N[j] >= least:
-                    u, v = S[j], S[-1] - S[j]
-                    d[j] = 1 - float(u @ v) / max(np.linalg.norm(u) * np.linalg.norm(v), 1e-9)
-            j = int(d.argmax())
-            if d[j] > most:
-                todo += [(seq[:j + 1], rows[:j]), (seq[j + 1:], rows[j + 1:])]
-                continue
-        chain[seq] = seq[0]
-        kept += rows
+        gone = set(breaks([T[x]["look"] for x in seq], [T[x]["n"] for x in seq], most, least)) if rows else set()
+        for j, x in enumerate(seq):
+            chain[x] = x if j == 0 or j in gone else chain[seq[j - 1]]
+        kept += [i for j, i in enumerate(rows, 1) if j not in gone]
     return chain, kept
 
 
