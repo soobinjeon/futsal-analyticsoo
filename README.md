@@ -35,7 +35,8 @@ futsal-analytics/
 │   ├── app_server/      tracks.json 을 Playbook 앱 서버로 보내기
 │   ├── viewer/          2D 지도 뷰어 (재생, 꼬리, 선수 기록, 히트맵, 공)
 │   ├── label/           라벨 확인 도구: 묶음에 선수 이름 붙이기 (names), 관절 표본 확인 (joints). docs/prelabel.md
-│   └── view.py          결과 하나를 뷰어로 열기 (python -m service.view)
+│   ├── view.py          결과 하나를 뷰어로 열기 (python -m service.view)
+│   └── hub.py           한 화면에서 보기: 작업 상태, 결과, 사람이 확인할 일, 모델·데이터, GPU (python -m service.hub)
 ├── configs/models.toml  모델 목록 (파일, 체크섬, 출처)
 ├── data/matches/        경기별 보정·시간 맞추기 (작은 JSON, git 으로 관리)
 ├── research/            연구 스크립트. 재설계의 것: prelabel/ (사전 라벨), inview/ (새 추적: 연결기, 경기 전체 결과), bev_review/ (코트 위치), pose_teacher/, sam3_teacher/. 그 밖은 보관용
@@ -89,6 +90,22 @@ python -m futsal.pipeline.analyze --video <cam1.mp4> <cam2.mp4> --start 600 --du
 
 **2D 지도로 보기:** `python -m service.view <결과 폴더 또는 tracks.json>` → 출력된 주소를 브라우저로 엽니다 (이 PC에서만 열림).
 
+## 한 화면에서 보기 (허브)
+
+```bash
+python -m service.hub            # → http://127.0.0.1:8100/  (이 PC에서만 열림)
+```
+
+| 칸 | 내용 |
+|---|---|
+| 사람이 확인할 일 | 묶음에 이름 붙이기, 관절 표본 확인이 얼마나 됐는지. "열기"를 누르면 그 도구가 뜸 |
+| 돌고 있는 작업 | 기록 파일마다 대기 / 도는 중 / 끝 / 오류, 마지막으로 기록한 때, 기록 끝부분. 다른 기계의 작업도 봄 |
+| 결과 | `tracks.json`이 있는 폴더마다 2D 지도와 확인 영상 |
+| GPU | 클러스터 GPU의 전력·온도·사용률·메모리, 한도를 넘으면 빨간색 |
+| 모델과 데이터 | 모델 목록의 파일이 있는지, 학습 결과, 데이터셋 폴더 |
+
+무엇을 볼지는 `FUTSAL_DATA/hub/hub.json`에 적습니다(기계 이름이 들어가므로 저장소 밖). `python -m service.hub init`이 빈 파일을 만들고, 형식은 `service/hub.py` 맨 위에 있습니다. 작업은 `python -m service.hub add <이름> <기록 파일> [--on <기계>] [--what <설명>]`으로 올립니다.
+
 ## 새 경기 보정
 
 ```bash
@@ -138,6 +155,7 @@ pytest          # 영상·GPU 없이 돕니다
 
 ## 문서
 
+- **[진행 상황과 파이프라인 정리](docs/overview.md)**: 지금까지 한 것, 확인할 수 있는 것, 파트별 학습·운영, 데이터·모델 관리
 - **[선수·공 인식과 추적 재설계 (계획)](docs/redesign.md)**, 0단계 결과: [포즈 선생 모델 비교](docs/pose-teacher.md), [SAM 3 사전 라벨 시험](docs/sam3-teacher.md), 1단계: [사전 라벨 구조](docs/prelabel.md), 2단계: [화면 안 조각 잇기의 기준선과 첫 연결기](docs/inview-linker.md)
 - [지금까지 확인한 결과](docs/results.md), [예전 비교 기록](docs/validation-history.md)
 - [추적 v2: 방법, 결과, 알게 된 것](docs/tracking-v2.md), [선수 ID 추적 조사](docs/tracking-survey.md)
