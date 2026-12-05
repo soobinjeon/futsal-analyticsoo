@@ -14,9 +14,12 @@ without one (IoU < 0.5 with every such box). The checks, for the people on the c
   cameras  the same player in the other camera (research/bev_review/measure.pairs): the rays of the foot joints
            visible in both should meet. Further apart than RAY_CM (median of those joints) -> look
   tracks   SAM 3 tracks (cut where they were away for more than GAP frames; a second track on a person who has a
-           longer one is left out, see doubles) against the other camera's: a track
-           that is paired, for >= MIN_LEN frames each, with two tracks of the other camera that exist at the same
-           time (two people there) holds two people, or the pairing is wrong -> look at the whole track
+           longer one is left out, see doubles) against the other camera's: a track that is paired, for >= MIN_LEN
+           frames each, with two tracks of the other camera that are two people (in >= MIN_LEN frames both are on
+           a detector box and the boxes are apart, see together) holds two people, or one of the two does, or the
+           pairing is wrong -> look at the whole track. One track that changes person puts the tracks of the
+           other camera it is paired with on the list too: they contradict each other, and which one is wrong
+           is the person's call
 People off the court (the bench, passers-by) are rows too, never on the list: a frame's labels have to hold
 everybody in it, and what the labellers do not agree on there is left out of training instead of looked at.
 
@@ -120,7 +123,8 @@ def camera(sam, cam, kp: np.ndarray) -> dict:
     # the people SAM 3 has alone: a time and a place on the court from the box's bottom centre
     frame_s = np.polyfit(cam.fid[det], cam.t[det], 1)
     a_fid = (sam.rows[alone, 0].astype(int) - 1) * stride
-    a_t = np.polyval(frame_s, a_fid)
+    t_of = dict(zip(cam.fid[det].tolist(), cam.t[det].tolist()))   # the frame's own time where a detector box has it
+    a_t = np.array([t_of.get(int(f), np.polyval(frame_s, f)) for f in a_fid], float)
     a_box = sam.rows[alone, 2:6]
     a_xy = np.array([calibration_at(cam.cal, float(t)).to_pitch(np.array([[(b[0] + b[2]) / 2, b[3]]]))[0]
                      for t, b in zip(a_t, a_box)]).reshape(-1, 2)
@@ -142,12 +146,25 @@ def camera(sam, cam, kp: np.ndarray) -> dict:
             "vis": np.concatenate([vis[det], np.full((len(alone), 23), -1, np.int8)])}
 
 
-def two_people(mine: np.ndarray, other: np.ndarray, o_track: np.ndarray, o_time: np.ndarray) -> set:
+def together(track: np.ndarray, step: np.ndarray, box: np.ndarray, src: np.ndarray) -> Counter:
+    """{two tracks of one camera}: in how many time steps they are two people, i.e. both are on a detector box and
+    the boxes are apart (IoU under DOUBLE[2]). A track that goes on as a strip of background after it lost its
+    person, or sits on a person who has another track, is not a second person."""
+    n = Counter()
+    ok = np.flatnonzero((track >= 0) & (src == 0))
+    ok = ok[np.argsort(step[ok], kind="stable")]
+    for rows in np.split(ok, np.flatnonzero(np.diff(step[ok])) + 1):
+        if len(rows) > 1:
+            m = iou_matrix(box[rows].astype(float), box[rows].astype(float))
+            for x, y in zip(*np.nonzero(np.triu(m < DOUBLE[2], 1))):
+                if track[rows[x]] != track[rows[y]]:
+                    n[frozenset((int(track[rows[x]]), int(track[rows[y]])))] += 1
+    return n
+
+
+def two_people(mine: np.ndarray, other: np.ndarray, apart: Counter) -> set:
     """Tracks of one camera that go with two people of the other. mine / other: the tracks of the pairs (both
-    cameras see the player); o_track / o_time: every row of the other camera, its track and time step."""
-    when = defaultdict(set)
-    for t, k in zip(o_track, o_time):
-        when[t].add(k)
+    cameras see the player); apart: together() of the other camera."""
     c = defaultdict(Counter)
     for x, y in zip(mine, other):
         if x >= 0 and y >= 0:
@@ -155,7 +172,7 @@ def two_people(mine: np.ndarray, other: np.ndarray, o_track: np.ndarray, o_time:
     bad = set()
     for t, v in c.items():
         u = [y for y, n in v.items() if n >= MIN_LEN]
-        if any(len(when[x] & when[y]) >= MIN_LEN for i, x in enumerate(u) for y in u[i + 1:]):
+        if any(apart[frozenset((x, y))] >= MIN_LEN for i, x in enumerate(u) for y in u[i + 1:]):
             bad.add(t)
     return bad
 
@@ -189,7 +206,8 @@ def build(run: Path, sam_dir: Path, size: str, pose: Path, model: str) -> tuple[
     foot = np.array([np.median(r[np.isfinite(r)]) if np.isfinite(r).any() else np.nan for r in d], np.float32)
     apart = foot > RAY_CM
     t1, t2 = per[0]["track"][pr[:, 0]], per[1]["track"][pr[:, 1]]
-    split = [two_people(t1, t2, per[1]["track"], steps(per[1]["t"])), two_people(t2, t1, per[0]["track"], steps(per[0]["t"]))]
+    two = [together(p["track"], steps(p["t"]), p["box"], p["src"]) for p in per]
+    split = [two_people(t1, t2, two[1]), two_people(t2, t1, two[0])]
     out = {}
     for k, (c, p, sam) in enumerate(zip(CAMS, per, sams)):
         n = len(p["src"])

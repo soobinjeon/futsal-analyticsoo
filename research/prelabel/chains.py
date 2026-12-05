@@ -8,8 +8,10 @@ track of one clip and camera with at least MIN_LEN boxes on the court. Two kinds
               IoU >= NEXT_IOU that are each other's best, nothing else above NEXT_OTHER on either
   cameras     tracklets of the two cameras paired by build.py (same place on the court, same looks) in at least
               PAIR_LEN frames and in at least PAIR_SHARE of the frames either is paired at all while both exist
-Links are added strongest first. A link that would put two tracklets of one camera that exist at the same time
-(>= MIN_LEN frames) into one chain is refused and listed: one of the tracklets changes person, or a link is wrong.
+A tracklet that build.py's track check put on the list (it may hold two people) is not linked to anything: it stays
+a chain of its own, and the person looks at it alone. Links are added strongest first. A link that would put two
+tracklets of one camera that exist at the same time (>= MIN_LEN frames) into one chain is refused and listed: one
+of the tracklets changes person, or a link is wrong.
 Nothing is joined across a stretch where neither camera has the player, so a chain is never a guess about who came
 back; saying that two chains are the same player is the person's job (the naming tool).
 
@@ -26,11 +28,12 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build import CAMS, MIN_LEN, load, steps  # noqa: E402
+from build import CAMS, LOOK, MIN_LEN, load, steps  # noqa: E402
 
 from training.person.eval import iou_matrix, load_mot  # noqa: E402
 
 NEXT_IOU, NEXT_OTHER, PAIR_LEN, PAIR_SHARE = 0.5, 0.2, 10, 0.8
+TRACK_BIT = next(bit for bit, text in LOOK.items() if text.startswith("in a track"))
 
 
 def clips_of(folder: Path, match: str) -> list[tuple[dict, dict]]:
@@ -45,6 +48,7 @@ class Chains:
     def __init__(self, clips):
         self.clips = clips
         self.when = {}                                             # (clip, camera, track) -> its time steps
+        self.flagged = set()                                       # tracklets on the list of build.py's track check
         for i, (_, cams) in enumerate(clips):
             for c in CAMS:
                 d = cams[c]
@@ -53,6 +57,8 @@ class Chains:
                     rows = d["track"] == t
                     if (rows & d["court"]).sum() >= MIN_LEN:
                         self.when[i, c, int(t)] = set(k[rows].tolist())
+                        if "look" in d and (d["look"][rows] & TRACK_BIT).any():
+                            self.flagged.add((i, c, int(t)))
         self.parent = {t: t for t in self.when}
         self.members = {t: [t] for t in self.when}
         self.refused = []
@@ -113,7 +119,7 @@ class Chains:
                         ta, tb = (i, c, int(d["track"][a[x]])), (i + 1, c, int(e["track"][b[y]]))
                         if m[x, y] >= NEXT_IOU and max(others) < NEXT_OTHER and ta in self.when and tb in self.when:
                             out.append((1e6 + float(m[x, y]), ta, tb, "next clip"))
-        return sorted(out, key=lambda l: -l[0])
+        return sorted((l for l in out if l[1] not in self.flagged and l[2] not in self.flagged), key=lambda l: -l[0])
 
     def build(self):
         made = Counter()
@@ -184,12 +190,14 @@ def main():
         ts = sorted(m)
         out["chains"].append({"id": n, "tracklets": [{"clip": clips[i][0]["window"], "camera": c, "track": t,
                                                      "first_step": min(ch.when[i, c, t]), "last_step": max(ch.when[i, c, t]),
-                                                     "boxes": len(ch.when[i, c, t])} for i, c, t in ts]})
+                                                     "boxes": len(ch.when[i, c, t]), "flagged": (i, c, t) in ch.flagged}
+                                                    for i, c, t in ts]})
     dst.write_text(json.dumps(out, default=lambda o: list(o) if isinstance(o, tuple) else int(o)))
     length = np.array([len(set().union(*(ch.when[t] for t in m))) / 10 for m in chains])
     total = span[1] - span[0]
     print(f"{match} {span[0]:g}-{span[1]:g} s ({len(clips)} clips): {len(ch.when)} tracklets -> {len(chains)} chains "
-          f"(links: next clip {made['next clip']}, cameras {made['cameras']}; refused {len(ch.refused)})\n"
+          f"(links: next clip {made['next clip']}, cameras {made['cameras']}; refused {len(ch.refused)}; "
+          f"{len(ch.flagged)} tracklets of the track check kept alone)\n"
           f"   chain length, s: " + "  ".join(f"{int(x)}" for x in length[:25]) + (" ..." if len(length) > 25 else "") + "\n"
           f"   chains longer than half the stretch {int((length > total / 2).sum())}, 10 s or longer {int((length >= 10).sum())}, "
           f"shorter {int((length < 10).sum())} (holding {length[length < 10].sum() / max(length.sum(), 1e-9):.3f} of the chain time)")

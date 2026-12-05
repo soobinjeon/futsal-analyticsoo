@@ -57,6 +57,7 @@ canvas { display: block; width: 100%; max-width: 460px; height: auto; border-rad
 .chip.mixed { background: color-mix(in srgb, var(--warn) 35%, var(--panel)); }
 .chip.cur { outline: 2px solid var(--fg); }
 .state { font-weight: 600; }
+.flag { border-left: 4px solid var(--warn); padding-left: 8px; }
 .cols { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }
 h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
@@ -88,6 +89,7 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
       </div>
     </div>
     <p id="state" class="state" style="margin:6px 0"></p>
+    <p id="flag" class="flag" style="margin:6px 0" hidden>조각 검사에 걸린 조각입니다(다른 카메라의 두 사람과 짝지어짐). 사진을 시간 순서로 보고, 중간에 사람이 바뀌면 <kbd>M</kbd>, 끝까지 같은 사람이면 그대로 이름을 붙여 주세요.</p>
     <h3>카메라 1</h3><div id="cam1" class="shots"></div>
     <h3>카메라 2</h3><div id="cam2" class="shots"></div>
     <div class="cols">
@@ -199,6 +201,7 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
     const p = names.players.find((q) => q.id === v);
     $("state").textContent = v === undefined ? "아직 이름 없음" : v === "none" ? "선수 아님" : v === "mixed" ? "두 사람이 섞임 (정답에서 뺌)"
       : v === "clash" ? "조각마다 이름이 다릅니다. 다시 골라 주세요" : `→ ${p ? p.name : "?"}`;
+    $("flag").hidden = !c.flagged;
     for (const cam of ["cam1", "cam2"]) {
       const box = $(cam); box.textContent = "";
       if (!c.shots[cam].length) { const s = document.createElement("span"); s.className = "none"; s.textContent = "이 카메라에는 없음"; box.appendChild(s); continue; }
