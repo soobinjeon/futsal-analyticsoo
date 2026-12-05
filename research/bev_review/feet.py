@@ -24,6 +24,8 @@ A pixel is a ray from the camera centre (pose_teacher/compare.py). It prints
   5  one path per person from both cameras: the steps where the cameras that see the person change
   6  one camera's path filtered over time (noise large along the view, small across), against the meeting point
      that it never saw
+  7  each camera's far side moved towards the other camera's points where that camera is clearly nearer (a
+     linear field, zero where the camera's own pixel is fine): fitted on the first half, the gap on the second
 The meeting point is not the truth: it leans on both calibrations, and where one camera is far its error moves the
 point (section 6 of the document).
 """
@@ -49,6 +51,7 @@ MIN_SCORE, MEET = 0.3, 0.3                                  # a joint counts fro
 SD_ALONG, SD_PX, SD_ACROSS, SD_ACROSS_BOX = 0.12, 1.0, 0.04, 0.08   # one camera's noise, m: along = SD_ALONG + SD_PX * ground pixel
 ACC, DT = 3.0, 0.1                                          # the filter's acceleration noise, m/s2; grid step, s
 BANDS = ((0, 0.06), (0.06, 0.15), (0.15, 0.25), (0.25, 1.0))    # ground pixel, m
+FAR, FINER = (0.06, 0.20), 0.7                              # far side: the ground pixel from which the correction grows, and is whole; "clearly nearer"
 
 
 def seen(vis: np.ndarray, kp: np.ndarray, floor: np.ndarray, C: np.ndarray, box: np.ndarray) -> np.ndarray:
@@ -100,6 +103,20 @@ def fit_px(C, box: np.ndarray, step: np.ndarray, ref: np.ndarray) -> float:
     ok = np.isfinite(e0) & np.isfinite(s)
     grid = np.arange(0, 12.01, 0.25)
     return float(grid[np.argmin([abs(np.median(e0[ok] + g * s[ok])) for g in grid])])
+
+
+def far_basis(p: np.ndarray, px: np.ndarray) -> np.ndarray:
+    """(.., 3) a linear field over the court (1, x, y), zero where the camera's ground pixel is under FAR[0] and
+    whole from FAR[1]."""
+    r = np.clip((px - FAR[0]) / (FAR[1] - FAR[0]), 0, 1)
+    return np.stack([np.ones_like(r), (p[..., 0] - 20) / 20, (p[..., 1] - 10) / 10], -1) * r[..., None]
+
+
+def far_fit(p: np.ndarray, px: np.ndarray, target: np.ndarray, px_target: np.ndarray) -> np.ndarray:
+    """(3, 2) the field that takes a camera's far points to the other camera's, from the points where the other
+    camera's pixel is finer than FINER times its own. far_basis(p, px) @ W is what to take off p."""
+    m = np.isfinite(p).all(-1) & np.isfinite(target).all(-1) & (px_target < FINER * px)
+    return np.linalg.lstsq(far_basis(p[m], px[m]), (p - target)[m], rcond=None)[0]
 
 
 def noise(C, p: np.ndarray, px: np.ndarray, feet_seen: np.ndarray) -> np.ndarray:
@@ -349,6 +366,22 @@ def report(tab: dict) -> None:
                   f"second difference {np.median(second(p, s['has'])):.3f}, steps over 1 m {np.mean(d[np.isfinite(d)] > 1):.4f}")
     g0, g1 = np.linalg.norm(est["cam1"] - est["cam2"], axis=-1), np.where(both, np.linalg.norm(sm["cam1"] - sm["cam2"], axis=-1), np.nan)
     print("   gap between the cameras, each frame: " + spread(g0) + "\n   gap between the cameras, filtered:   " + spread(g1))
+
+    print("7  the far side of each camera moved towards the other camera's near side (fitted on the first half)")
+    feet_both = feet_seen["cam1"] & feet_seen["cam2"] & both
+    far, other = {}, {"cam1": "cam2", "cam2": "cam1"}
+    for c in CAMS:
+        o, fit = other[c], feet_both & half
+        W = far_fit(est[c][fit], g[c]["px"][fit], est[o][fit], g[o]["px"][fit])
+        far[c] = est[c] - far_basis(est[c], g[c]["px"]) @ W
+        mv, only = np.linalg.norm(far[c] - est[c], axis=-1), g[c]["has"] & ~g[o]["has"]
+        print(f"   {c} moved by: where both see median {np.nanmedian(mv[both]):.2f} m, 90 % {np.nanpercentile(mv[both], 90):.2f}; where only it sees {np.nanmedian(mv[only]):.2f}, "
+              f"{np.nanpercentile(mv[only], 90):.2f}, most {np.nanmax(mv[only]):.2f} (n {only.sum()})")
+    for name, p1, p2 in (("as it is", est["cam1"], est["cam2"]), ("far sides moved", far["cam1"], far["cam2"])):
+        gp = np.linalg.norm(p1 - p2, axis=-1)
+        for part, m in (("first half", feet_both & half), ("second half", feet_both & ~half)):
+            by = " | ".join(f"{np.median(gp[z]):.2f} / {np.percentile(gp[z], 90):.2f}" for z in (m & (b["px"] >= lo) & (b["px"] < hi) for lo, hi in BANDS))
+            print(f"   {name:16s} {part:11s} gap median {np.median(gp[m]):.2f}  90 % {np.percentile(gp[m], 90):.2f}  over 1 m {np.mean(gp[m] > 1):.3f} | by cam2's ground pixel: {by}")
 
 
 def main():

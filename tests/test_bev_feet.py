@@ -123,3 +123,19 @@ def test_path_takes_the_camera_that_sees_the_feet_and_names_its_source():
     met[0, 0] = 5.0
     p, src = feet.path(g, est, "best", met)
     assert src.tolist() == [[3, 2, 1, 1]] and np.allclose(p[0, 0], 5.0)
+
+
+def test_far_side_is_moved_to_the_other_camera_and_the_near_side_is_left():
+    rng = np.random.default_rng(2)
+    truth = rng.uniform((2, 1), (38, 19), (4000, 2))
+    px1 = np.linalg.norm(truth - C1[:2], axis=1) ** 2 / (2.6 * 1600)     # ground pixel of each camera
+    px2 = np.linalg.norm(truth - C2[:2], axis=1) ** 2 / (2.6 * 1600)
+    wrong = np.stack([0.3 + 0.2 * (truth[:, 0] - 20) / 20, -0.2 * (truth[:, 1] - 10) / 10], 1)      # cam1's far side is off
+    r = np.clip((px1 - feet.FAR[0]) / (feet.FAR[1] - feet.FAR[0]), 0, 1)
+    p1, p2 = truth + wrong * r[:, None] + rng.normal(0, 0.02, truth.shape), truth + rng.normal(0, 0.02, truth.shape)
+    W = feet.far_fit(p1, px1, p2, px2)
+    fixed = p1 - feet.far_basis(p1, px1) @ W
+    far, near = px1 > 0.25, px1 < feet.FAR[0]
+    assert np.median(np.linalg.norm(p1 - truth, axis=1)[far]) > 0.25
+    assert np.median(np.linalg.norm(fixed - truth, axis=1)[far]) < 0.05
+    assert np.allclose(fixed[near], p1[near])                            # where its own pixel is fine nothing moves
