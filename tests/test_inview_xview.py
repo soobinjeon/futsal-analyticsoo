@@ -74,3 +74,45 @@ def test_consecutive_runs_become_one_stretch():
     assert c.k.tolist() == [0, 0, 1, -1, 1200, 1201, 1201] and len(c.conf) == 7
     assert {k: v.tolist() for k, v in c.by_k.items()} == {0: [0, 1], 1: [2], 1200: [4], 1201: [5, 6]}
     assert a.k.tolist() == [0, 0, 1, -1]                                     # the runs themselves are left as they were
+
+
+def _looks(ids, look: dict):
+    """One vector per box: the look of its chain."""
+    return np.array([look[int(i)] for i in ids], float)
+
+
+def test_chains_that_look_unlike_are_not_joined():
+    # cam1 lost the player at x = 3 and found somebody else there: the place says one person, the look says two
+    c1, i1 = _camera({0: (3.0, range(0, 40)), 1: (3.1, range(50, 90))})
+    c2, i2 = _camera({7: (3.2, range(0, 90))})
+    cams, ids = {"cam1": c1, "cam2": c2}, {"cam1": i1, "cam2": i2}
+    red, blue = [1.0, 0.0], [0.0, 1.0]
+    vec = {"cam1": _looks(i1, {0: red, 1: blue}), "cam2": _looks(i2, {7: red})}
+    group, made, refused = xview.join(cams, ids, vec)
+    assert made == 1 and refused == 1 and group["cam1"][0] == group["cam2"][0] != group["cam1"][-1]
+    vec["cam1"] = _looks(i1, {0: red, 1: red})
+    assert xview.join(cams, ids, vec)[1:] == (2, 0)
+    vec["cam1"] = _looks(i1, {0: red, 1: blue}) * (np.arange(len(i1)) < 40 + xview.LOOK_MIN_N - 1)[:, None]
+    assert xview.join(cams, ids, vec)[1:] == (2, 0)                          # too few clean boxes to have a look: the place decides
+
+
+def test_a_group_whose_look_changes_is_reported():
+    red, blue = [1.0, 0.0], [0.0, 1.0]
+    c1, i1 = _camera({0: (3.0, range(0, 600)), 1: (12.0, range(0, 600))})
+    cams, group = {"cam1": c1}, {"cam1": i1}
+    vec = {"cam1": np.array([blue if i == 1 and k >= 300 else red for i, k in zip(i1, c1.k)], float)}
+    found = xview.impure(cams, group, vec, least=500)
+    assert [g for g, _, _ in found] == [1] and found[0][1] < 0.1
+    assert [round(x) for _, x in found[0][2]] == [1, 1, 1, 0, 0, 0]          # bins of 10 s against the first
+    assert xview.impure(cams, group, vec, least=700) == []                   # too small a group to be looked at
+
+
+def test_vectors_are_the_heads_and_only_of_clean_boxes(monkeypatch):
+    # four boxes of one frame: a good one, a weak one, a small one, and two that overlap (the good one's twin)
+    box = np.array([[0, 0, 40, 100], [100, 0, 140, 100], [200, 0, 220, 30], [300, 0, 340, 100], [305, 0, 345, 100]], float)
+    c = SimpleNamespace(conf=np.array([0.9, 0.3, 0.9, 0.9, 0.9]), h=box[:, 3] - box[:, 1], xyxy=box, reid=np.tile([3.0, 4.0], (5, 1)),
+                        by_k={0: np.arange(5)})
+    assert xview.vectors({"cam1": c}) is None                               # without a head there is no look to compare
+    monkeypatch.setattr(xview.bridge, "HEAD", {"w1": np.eye(2), "b1": np.zeros(2), "w2": np.eye(2), "b2": np.zeros(2)})
+    v = xview.vectors({"cam1": c})["cam1"]
+    assert np.allclose(v[0], [0.6, 0.8]) and not v[1:].any()

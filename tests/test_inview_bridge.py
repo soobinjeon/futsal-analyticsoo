@@ -81,3 +81,38 @@ def test_which_track_holds_two_people():
     assert bridge.suspects(T, P, [0], np.array([1]), who, t, {}) == []       # a link on one track is no finding
     T[1]["idx"] = T[1]["idx"][:5]                                            # too short an atom to accuse a track
     assert bridge.suspects(T, P, [0], y, who, t, {7: (0.0, 9.0), 8: (3.5, 9.0)}) == []
+
+
+def test_a_chain_that_walks_from_one_person_to_another_is_cut():
+    red, blue, both = [1.0, 0.0], [0.0, 1.0], [0.8, 0.6]
+    # two pieces of red, a piece that holds parts of both, two pieces of blue: every link looks fine by itself
+    T = [_atom(0, 20, 100, red), _atom(22, 20, 100, red), _atom(44, 6, 100, both), _atom(52, 20, 100, blue), _atom(74, 20, 100, blue)]
+    P = np.array([[0, 1, 2], [1, 2, 2], [2, 3, 2], [3, 4, 2]])
+    chain, kept = bridge.cut(T, P, [0, 1, 2, 3], most=0.3)
+    assert chain.tolist() == [0, 0, 0, 3, 3] and sorted(kept) == [0, 1, 3]   # cut where the two sides are most unlike
+    chain, kept = bridge.cut(T[:2] + T[:2], np.array([[0, 1, 2], [1, 2, 2], [2, 3, 2]]), [0, 1, 2], most=0.3)
+    assert chain.tolist() == [0, 0, 0, 0] and sorted(kept) == [0, 1, 2]      # one person: nothing is cut
+    # a side with too few clean boxes to have a look is not cut off
+    T = [_atom(0, 20, 100, red), _atom(22, bridge.LOOK_MIN_N - 1, 100, blue)]
+    assert bridge.cut(T, np.array([[0, 1, 2]]), [0], most=0.3)[0].tolist() == [0, 0]
+    T = [_atom(0, 20, 100, red), _atom(22, bridge.LOOK_MIN_N, 100, blue)]
+    assert bridge.cut(T, np.array([[0, 1, 2]]), [0], most=0.3)[0].tolist() == [0, 1]
+
+
+def test_chains_are_cut_only_with_a_head(monkeypatch):
+    T = [_atom(0, 20, 100, [1.0, 0.0]), _atom(22, 20, 100, [0.0, 1.0])]
+    P, p = np.array([[0, 1, 2]]), np.array([0.99])
+    assert bridge.chains(T, P, p)[0].tolist() == [0, 0]                      # the pipeline's vectors are not trusted that far
+    monkeypatch.setattr(bridge, "HEAD", {})
+    assert bridge.chains(T, P, p)[0].tolist() == [0, 1]
+
+
+def test_after_a_cut_the_freed_end_goes_to_its_own_piece(monkeypatch):
+    red, blue = [1.0, 0.0], [0.0, 1.0]
+    # red's second piece (2) was taken by blue's first (1), the surer pair; red's first piece (0) was left without
+    T = [_atom(0, 20, 100, red), _atom(0, 20, 300, blue), _atom(24, 20, 100, red)]
+    P, p = np.array([[0, 2, 4], [1, 2, 4]]), np.array([0.95, 0.9999])
+    assert bridge.chains(T, P, p)[0].tolist() == [0, 1, 1]                   # without a head the surer pair stands
+    monkeypatch.setattr(bridge, "HEAD", {})
+    chain, made = bridge.chains(T, P, p)
+    assert chain.tolist() == [0, 1, 0] and made == [0]

@@ -43,7 +43,7 @@ def people(run: Path, model: dict) -> dict:
     from measure import load_window
     cams = load_window(run)[2]
     ids = {c: xview.chain_ids(cams, c, model) for c in cams}
-    group = xview.join(cams, ids)[0]
+    group = xview.join(cams, ids, xview.vectors(cams))[0]
     out = {k: [] for k in ("reid", "group", "cam", "k", "clean", "team")}
     for n, (name, c) in enumerate(sorted(cams.items())):
         over = bridge.overlap(c)
