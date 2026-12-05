@@ -84,3 +84,20 @@ def test_followed_rows_are_added_with_the_other_candidates_ignored():
     assert sorted(out["kind"][new].tolist()) == [-1, 3] and out["followed"].tolist() == [14]
     assert np.array_equal(out["box"][new][out["kind"][new] == 3][0], boxes[14][0])
     assert len(out["result"]) == len(L["result"]) + 2 and out["known"].tolist() == known
+
+
+def test_a_pair_with_a_box_where_candidates_stay_is_left_out():
+    """A spare ball by the fence is in cam2's candidates all the time; the game's ball rolls through cam1 and cam2."""
+    game = labels.game
+    n = 90
+    times = np.arange(n) / 30.0
+    b1 = [np.array([box(100 + 6 * i, 500)], float) for i in range(n)]
+    b2 = [np.array([box(900, 300, 0.9)] + ([box(200 + 5 * i, 600)] if i % 2 else []), float) for i in range(n)]   # the ball is seen in every other frame
+    stay1, stay2 = game.staying(b1, times), game.staying(b2, times)
+    assert not stay1 and {c[1:] for c in stay2} == {(900 // 12, 300 // 12)}
+    assert game.stays(stay2, 1.0, np.array([905.0, 310.0])) and not game.stays(stay2, 1.0, np.array([400.0, 600.0]))
+    X = np.zeros(3)
+    found = [[(X, 0.5, (b1[i][0], b2[i][0], 0.1))] + ([(X, 0.5, (b1[i][0], b2[i][1], 0.1))] if i % 2 else []) for i in range(n)]
+    kept = game.moving_pairs(found, times, 0.0, stay1, stay2)
+    assert [len(f) for f in kept] == [i % 2 for i in range(n)]
+    assert all(it[2][1][0] != b2[0][0][0] for f in kept for it in f)

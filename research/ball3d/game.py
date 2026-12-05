@@ -16,6 +16,10 @@ What is different from the two-minute clips of agree.py:
            taken, a box of the one and a box of the other that can be the same thing (within NEAR pixels, of like
            size) give the box in between, and a box with no partner is taken as it is from the nearer of the two.
   camera   the calibration is the one of the frame's time (the camera may have been moved during the recording).
+  still    a candidate in a spot of the picture where candidates stay (STAY: a spare ball by the fence, a lamp, a mark
+           on the floor) is not the ball of the game, and its ray crosses the other camera's rays somewhere over the
+           court: with a still thing of the other camera always at the same place in the air, with the real ball
+           wherever it passes that ray. A pair with such a box in either camera is left out.
 Then as agree.py: pairs whose rays meet, of a ball's size; places off the court where pairs stay are spare balls;
 one chain through the recording (agree.follow).
 
@@ -44,6 +48,7 @@ CAMS = agree.CAMS
 NEAR = 90.0                      # px a ball can move between two frames of one camera (30 m/s at 15 m is about 70)
 LIKE = (0.6, 1.7)                # size of the box after against the box before, to be the same thing
 STEP_S = 0.1                     # two frames of a camera further apart than this are not joined
+STAY = (12, 60.0, 0.5, 0.1)      # cells of (px) with a candidate of conf >= [3] in at least [2] of the frames of [1] s
 
 
 def results(files: list, pts: np.ndarray, low: float = agree.LOW) -> tuple[np.ndarray, list]:
@@ -130,6 +135,33 @@ def found_pairs(cams: dict, t1: np.ndarray, b1: list, t2: np.ndarray, b2: list, 
     return out
 
 
+def staying(boxes: list, times: np.ndarray) -> set:
+    """{(block, cell x, cell y)} of the picture where candidates stay: see STAY."""
+    px, block_s, share, conf = STAY
+    seen, frames = {}, {}
+    for i, B in enumerate(boxes):
+        blk = int(times[i] // block_s)
+        frames[blk] = frames.get(blk, 0) + 1
+        c = agree.centre(B[B[:, 4] >= conf]) if len(B) else np.zeros((0, 2))
+        for cell in {(int(x // px), int(y // px)) for x, y in c}:
+            seen[(blk, *cell)] = seen.get((blk, *cell), 0) + 1
+    return {k for k, n in seen.items() if n >= share * frames[k[0]]}
+
+
+def stays(cells: set, t: float, uv: np.ndarray) -> bool:
+    """Is the picture point uv at time t in a cell where candidates stay, or next to one."""
+    px, block_s = STAY[0], STAY[1]
+    cx, cy, blk = int(uv[0] // px), int(uv[1] // px), int(t // block_s)
+    return any((blk, cx + dx, cy + dy) in cells for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+
+
+def moving_pairs(found: list, times: np.ndarray, shift: float, stay1: set, stay2: set) -> list:
+    """found without the pairs that have a box where candidates stay. times: cam2's clock of every frame of found."""
+    return [[it for it in f if not (stays(stay1, float(times[k] + shift), agree.centre(it[2][0][None])[0])
+                                    or stays(stay2, float(times[k]), agree.centre(it[2][1][None])[0]))]
+            for k, f in enumerate(found)]
+
+
 def chain_of(found: list, fps: float) -> tuple[list, np.ndarray, list]:
     """(the chain as agree.follow gives it, the spare balls' places, the pairs it was taken from)."""
     spare = agree.lying_places(found, fps)
@@ -192,6 +224,11 @@ def main():
     found = found_pairs(cams, t1, b1, t2, b2, k0, k1, opt["--shift"], opt["--meet"])
     n_pairs = np.array([len(f) for f in found])
     print(f"pairs whose rays pass within {opt['--meet']} m: in {(n_pairs > 0).mean():.0%} of the frames, {n_pairs[n_pairs > 0].mean():.1f} a frame where there is one")
+    stay1, stay2 = staying(b1, t1), staying(b2, t2)
+    found = moving_pairs(found, t2[k0:k1], opt["--shift"], stay1, stay2)
+    n_moving = np.array([len(f) for f in found])
+    print(f"spots of the picture where candidates stay: {len({c[1:] for c in stay1})} in cam1, {len({c[1:] for c in stay2})} in cam2; "
+          f"{n_pairs.sum() - n_moving.sum()} pairs with a box there left out, {((n_pairs > 0) & (n_moving == 0)).sum()} frames lose every pair")
     chain, spare, kept = chain_of(found, fps)
     starts = sum(not link for _, _, link in chain)
     known = np.zeros(len(found), bool)
