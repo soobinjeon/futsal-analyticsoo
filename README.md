@@ -138,7 +138,7 @@ pytest          # 영상·GPU 없이 돕니다
 
 ## 문서
 
-- **[선수·공 인식과 추적 재설계 (계획)](docs/redesign.md)**, 0단계 결과: [포즈 선생 모델 비교](docs/pose-teacher.md), [SAM 3 사전 라벨 시험](docs/sam3-teacher.md), 1단계: [사전 라벨 구조](docs/prelabel.md), 2단계의 출발점: [화면 안 조각 잇기의 기준선](docs/inview-linker.md)
+- **[선수·공 인식과 추적 재설계 (계획)](docs/redesign.md)**, 0단계 결과: [포즈 선생 모델 비교](docs/pose-teacher.md), [SAM 3 사전 라벨 시험](docs/sam3-teacher.md), 1단계: [사전 라벨 구조](docs/prelabel.md), 2단계: [화면 안 조각 잇기의 기준선과 첫 연결기](docs/inview-linker.md)
 - [지금까지 확인한 결과](docs/results.md), [예전 비교 기록](docs/validation-history.md)
 - [추적 v2: 방법, 결과, 알게 된 것](docs/tracking-v2.md), [선수 ID 추적 조사](docs/tracking-survey.md)
 - [코트 보정](docs/calibration.md), [두 카메라 → 한 코트 검토](docs/bev-review.md), [공 검출·추적](docs/ball-tracking.md), [예전 공 도구](docs/ball-detection.md)
