@@ -69,3 +69,17 @@ def test_peaks_and_any_size():
     found = model.peaks(out, low=0.5)[0]
     assert len(found) == 1                                   # the weaker neighbour is not a peak of its own
     assert np.allclose(found[0, :4], [44.5, 24.5, 56.5, 36.5]) and found[0, 4] > 0.99
+
+
+def test_plan_takes_the_followed_frames_when_asked():
+    lab = _labels()
+    lab["cam1_frame"] = np.append(lab["cam1_frame"], 14)
+    lab["cam1_box"] = np.vstack([lab["cam1_box"], [700, 400, 714, 414, 0.6]])
+    lab["cam1_kind"] = np.append(lab["cam1_kind"], 3)
+    lab["cam1_followed"] = np.array([14])
+    assert not [c for c in crops.plan(lab, "cam1", 1, np.random.default_rng(0), (1920, 1080)) if c[0] == 14]
+    out = [c for c in crops.plan(lab, "cam1", 1, np.random.default_rng(0), (1920, 1080), followed=True) if c[0] == 14]
+    assert out and (out[0][3][:, 4] == 3).sum() == 1
+    y = torch.full((1, crops.ROWS, 5), float("nan"))
+    y[0, 0] = torch.tensor([40.0, 40, 56, 56, 3])
+    assert train.targets(y, 96, 96, placed_ball=False)[3].sum() == 1                       # a followed ball is a ball

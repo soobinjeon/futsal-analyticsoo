@@ -92,7 +92,7 @@ def targets(y: torch.Tensor, h: int, w: int, placed_ball: bool) -> tuple:
     for i, r in torch.nonzero(torch.isfinite(y[:, :, 0])).tolist():
         x1, y1, x2, y2, kind = y[i, r].tolist()
         cx, cy, s = (x1 + x2) / 2, (y1 + y2) / 2, max(((x2 - x1) * (y2 - y1)) ** 0.5, 2.0)
-        ball = kind == 1 or (kind == 2 and placed_ball)
+        ball = kind in (1, 3) or (kind == 2 and placed_ball)             # 3: followed in one camera (labels.py)
         px, py = int(cx), int(cy)
         if ball and 0 <= px < w and 0 <= py < h:
             sd = max(s / 6, 1.0)
@@ -132,7 +132,7 @@ def validate(net, loader, dev: str) -> dict:
         for found, rows in zip(peaks(out, low=THRESHOLDS[0]), y.numpy()):
             rows = rows[np.isfinite(rows[:, 0])]
             c = (found[:, :2] + found[:, 2:4]) / 2
-            ball, skip = rows[rows[:, 4] == 1], rows[(rows[:, 4] == -1) | (rows[:, 4] == 2)]
+            ball, skip = rows[(rows[:, 4] == 1) | (rows[:, 4] == 3)], rows[(rows[:, 4] == -1) | (rows[:, 4] == 2)]
             on = np.zeros(len(found), bool)                          # on the labelled ball
             off = np.zeros(len(found), bool)                         # on something that is not scored
             for b in ball:

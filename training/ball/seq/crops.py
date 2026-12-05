@@ -1,10 +1,11 @@
 """Training crops for the multi-frame ball model from the pre-labels of a recording (docs/ball-3d.md section 8).
 
-    python -m training.ball.seq.crops VIDEO LABELS.npz CAM OUT_DIR [--every 2] [--val-from 2800] [--seed 0]
+    python -m training.ball.seq.crops VIDEO LABELS.npz CAM OUT_DIR [--every 2] [--val-from 2800] [--seed 0] [--followed]
 
 LABELS.npz is research/ball3d/labels.py's file, CAM cam1 or cam2. Only frames in which the ball's 3D place is known
-are used: there every candidate has a label, and the rest of the picture has no ball in play. Of every EVERY-th such
-frame
+are used: there every candidate has a label, and the rest of the picture has no ball in play. With --followed also
+the frames in which the ball was followed in this camera alone (labels.py: kind 3; the frame's other candidates are
+ignored there). Of every EVERY-th such frame
   - one crop around the ball (or around the placed box where the old model found none), put at a random offset;
   - with NEG_SHARE one crop around a "not ball" candidate (what the old model takes for a ball);
   - with ANY_SHARE one crop anywhere in the picture.
@@ -13,7 +14,7 @@ Frames from --val-from seconds on go to the validation files.
 
 OUT_DIR/<cam>_<train|val>_x.npy   (n, 3, SIZE, SIZE, 3) uint8, BGR, frames in time order
 OUT_DIR/<cam>_<train|val>_y.npy   (n, ROWS, 5) the frame's labels inside the crop: x1 y1 x2 y2 in crop pixels, kind
-                                  (1 ball, 2 placed, 0 not ball, -1 ignored); NaN rows fill up
+                                  (1 ball, 2 placed, 3 followed, 0 not ball, -1 ignored); NaN rows fill up
 OUT_DIR/<cam>_<train|val>_at.npy  (n, 3) the video's frame number and the crop's corner x0 y0
 The crops are pictures of people: OUT_DIR belongs outside the repository. The ball ground truth's recording (11/03)
 must not be given here.
@@ -35,19 +36,19 @@ def corner(rng, c: np.ndarray, wh: tuple) -> tuple[int, int]:
     return int(np.clip(x0, 0, wh[0] - SIZE)), int(np.clip(y0, 0, wh[1] - SIZE))
 
 
-def plan(lab: dict, cam: str, every: int, rng, wh: tuple) -> list:
+def plan(lab: dict, cam: str, every: int, rng, wh: tuple, followed: bool = False) -> list:
     """[(frame, x0, y0, labels (ROWS, 5))] of the crops to cut."""
     frame, box, kind = lab[cam + "_frame"], lab[cam + "_box"][:, :4], lab[cam + "_kind"]
     order = np.argsort(frame, kind="stable")
     frame, box, kind = frame[order], box[order], kind[order]
-    first = np.searchsorted(frame, lab[cam + "_known"])
-    last = np.searchsorted(frame, lab[cam + "_known"], side="right")
+    frames = np.union1d(lab[cam + "_known"], lab[cam + "_followed"]) if followed else lab[cam + "_known"]
+    first, last = np.searchsorted(frame, frames), np.searchsorted(frame, frames, side="right")
     out = []
-    for f, a, b in zip(lab[cam + "_known"][::every].tolist(), first[::every], last[::every]):
+    for f, a, b in zip(frames[::every].tolist(), first[::every], last[::every]):
         B, K = box[a:b], kind[a:b]
         centre = (B[:, :2] + B[:, 2:]) / 2
         corners = []
-        main = np.flatnonzero((K == 1) | (K == 2))
+        main = np.flatnonzero((K == 1) | (K == 2) | (K == 3))
         if len(main):
             corners.append(corner(rng, centre[main[0]], wh))
         other = np.flatnonzero(K == 0)
@@ -67,6 +68,8 @@ def plan(lab: dict, cam: str, every: int, rng, wh: tuple) -> list:
 
 def main():
     a = sys.argv[1:]
+    followed = "--followed" in a
+    a = [x for x in a if x != "--followed"]
     opt = {"--every": 2, "--val-from": 2800.0, "--seed": 0}
     for k in list(opt):
         if k in a:
@@ -78,7 +81,7 @@ def main():
     wh = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     known = lab[cam + "_known"]
     step = int(np.diff(known).min())                                 # video frames per detection step
-    crops = plan(lab, cam, int(opt["--every"]), np.random.default_rng(int(opt["--seed"])), wh)
+    crops = plan(lab, cam, int(opt["--every"]), np.random.default_rng(int(opt["--seed"])), wh, followed)
     crops = [c for c in crops if c[0] - step >= 0]
     t_of = dict(zip(lab[cam + "_frame"].tolist(), lab[cam + "_t"].tolist()))
     val = np.array([t_of.get(c[0], 0.0) >= opt["--val-from"] for c in crops])
@@ -116,7 +119,7 @@ def main():
         np.save(out / f"{cam}_{part}_y.npy", ys[:k[0]])
         np.save(out / f"{cam}_{part}_at.npy", at[:k[0]])
         kinds = ys[:k[0], :, 4]
-        print(f"   {part}: {k[0]} crops written (of {n[part]}), with a ball {int((kinds == 1).any(1).sum())}, with a placed box "
+        print(f"   {part}: {k[0]} crops written (of {n[part]}), with a ball {int((kinds == 1).any(1).sum())}, with a followed ball {int((kinds == 3).any(1).sum())}, with a placed box "
               f"{int((kinds == 2).any(1).sum())}, not-ball candidates {int((kinds == 0).sum())}", flush=True)
     print("all done", flush=True)
 
