@@ -59,3 +59,18 @@ def test_no_match_when_two_people_are_about_as_near():
     c1, i1 = _camera({0: (3.0, range(0, 50)), 1: (3.2, range(0, 50))})
     c2, i2 = _camera({7: (3.1, range(0, 50))})
     assert xview.join({"cam1": c1, "cam2": c2}, {"cam1": i1, "cam2": i2})[1] == 0
+
+
+def test_consecutive_runs_become_one_stretch():
+    from futsal.track.boxes import CamBoxes
+
+    def boxes(k):
+        n, z = len(k), np.zeros
+        return CamBoxes("cam1", fid=np.arange(n), t=np.asarray(k, float) / 10, k=np.asarray(k), xyxy=z((n, 4)), conf=np.ones(n), reid=z((n, 2)),
+                        color=None, foot=z((n, 2)), h=z(n), w=z(n), xy=z((n, 2)), xy_raw=z((n, 2)), sigma=z(n), in_court=np.ones(n, bool),
+                        team=np.array([""] * n), cal=None, by_k={})
+    a, b = boxes([0, 0, 1, -1]), boxes([0, 1, 1])
+    c = xview.joined([(360.0, {"cam1": a}), (480.0, {"cam1": b})])["cam1"]
+    assert c.k.tolist() == [0, 0, 1, -1, 1200, 1201, 1201] and len(c.conf) == 7
+    assert {k: v.tolist() for k, v in c.by_k.items()} == {0: [0, 1], 1: [2], 1200: [4], 1201: [5, 6]}
+    assert a.k.tolist() == [0, 0, 1, -1]                                     # the runs themselves are left as they were
