@@ -35,6 +35,16 @@ with it: a, c unless c starts after b has ended (then a, b, c can be one chain),
 started. A linked end closes its other pairs, which can settle more pairs, so this repeats until nothing changes.
 (Deciding the short gaps first instead, and the long ones among what is left, joined two players who crossed: the
 piece right after the crossing took the wrong one of the two before it, whose own piece began a few frames later.)
+With the appearance head (--head) every chain is then looked at as a whole (cut): a chain can walk from one person
+to another over an atom that holds parts of both, each link looking fine by itself. (Seen on 18 minutes taken as
+one stretch: a man with a bag and a player, both in red, became one chain over two links whose atoms were 0.23 and
+0.26 apart, each with a probability of 0.98; in the head's vectors one person is within 0.01 of himself, 0.13 at
+the 95th percentile, and two people are 0.97 apart.) The chain is cut at the link where all its clean boxes before
+the link and all after it look most unlike, if that is more than LOOK_CUT, and the parts are looked at again.
+A link that was cut is no pair any more, and the atoms are linked once more without it (and cut, and so on), so
+that the two ends it held can go to the pieces they belong to.
+(Refusing every link whose atoms are more than 0.15 apart instead also removed the two wrong chains found, but
+broke three right links in the two minutes of ground truth: 12 pieces became 15.)
 """
 import json
 import sys
@@ -53,6 +63,7 @@ N_END, CLEAN = 10, (0.5, 40, 0.2)           # boxes in an end's picture; clean b
 SOLID, CHECK_LEN, BEYOND = 5, 10, 1.0       # frames, frames, seconds
 P_MIN, MARGIN = 0.9, 2.0
 HEAD = None                                 # a recording's appearance head (look.py), set by --head
+LOOK_CUT, LOOK_MIN_N = 0.3, 5               # with the head: a chain is cut where its two sides look more unlike; clean boxes a side needs
 FEATURES = ["picture distance of the two ends", "picture distance of the whole atoms",
             "motion error / height", "distance / height", "|log height ratio|", "log gap", "distance / height / gap"]
 
@@ -75,6 +86,7 @@ def atom(ks: np.ndarray, idx: np.ndarray, box: np.ndarray, reid: np.ndarray, cle
         return (p[-1] - p[0]) / max(k[-1] - k[0], 1) if len(k) >= 3 else np.zeros(2)
 
     return {"k0": int(ks[0]), "k1": int(ks[-1]), "idx": idx, "solid": len(ks) >= SOLID and len(good) > 0, "e0": mean(good[:N_END]), "e1": mean(good[-N_END:]), "ea": mean(good),
+            "look": reid[good].astype(float).sum(0), "n": len(good),
             "top0": top[0], "top1": top[-1], "h0": float(np.median(h[:5])), "h1": float(np.median(h[-5:])),
             "v0": velocity(slice(0, 6)), "v1": velocity(slice(-6, None))}
 
@@ -149,11 +161,11 @@ def prob(model: dict, X: np.ndarray) -> np.ndarray:
     return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
 
 
-def link(T: list[dict], P: np.ndarray, p: np.ndarray, p_min: float = P_MIN, margin: float = MARGIN) -> tuple[np.ndarray, list]:
-    """(chain id per atom, the linked rows of P), see the top."""
+def link(T: list[dict], P: np.ndarray, p: np.ndarray, p_min: float = P_MIN, margin: float = MARGIN, banned: np.ndarray | None = None) -> tuple[np.ndarray, list]:
+    """(chain id per atom, the linked rows of P), see the top. banned: rows of P that are no pairs (not linked, no rivals)."""
     z = np.log(np.clip(p, 1e-12, 1) / np.clip(1 - p, 1e-12, 1))
     k0, k1 = [A["k0"] for A in T], [A["k1"] for A in T]
-    nxt, prv, made, todo = {}, {}, [], list(range(len(P)))
+    nxt, prv, made, todo = {}, {}, [], [i for i in range(len(P)) if banned is None or not banned[i]]
     while True:
         todo = [i for i in todo if P[i, 0] not in nxt and P[i, 1] not in prv]
         by_a, by_b = defaultdict(list), defaultdict(list)
@@ -180,6 +192,55 @@ def link(T: list[dict], P: np.ndarray, p: np.ndarray, p_min: float = P_MIN, marg
             r = prv[r]
         chain[a] = r
     return chain, made
+
+
+def cut(T: list[dict], P: np.ndarray, made: list, most: float | None = None, least: int = LOOK_MIN_N) -> tuple[np.ndarray, list]:
+    """The chains of the linked rows `made`, each looked at as a whole: (chain id per atom, the rows kept). A chain is
+    cut at the link where the mean picture of all its clean boxes before the link and that of all after it are most
+    unlike, if their cosine distance is above `most` (LOOK_CUT when None) and each side has `least` clean boxes;
+    the two parts are looked at again."""
+    most = LOOK_CUT if most is None else most
+    nxt = {int(P[i, 0]): (int(P[i, 1]), i) for i in made}
+    chain, kept = np.arange(len(T)), []
+    todo = []
+    for a in set(range(len(T))) - {b for b, _ in nxt.values()}:
+        seq, rows = [a], []
+        while seq[-1] in nxt:
+            b, i = nxt[seq[-1]]
+            seq.append(b)
+            rows.append(i)
+        todo.append((seq, rows))
+    while todo:
+        seq, rows = todo.pop()
+        if rows:
+            S, N = np.cumsum([T[a]["look"] for a in seq], axis=0), np.cumsum([T[a]["n"] for a in seq])
+            d = np.full(len(rows), -np.inf)
+            for j in range(len(rows)):
+                if N[j] >= least and N[-1] - N[j] >= least:
+                    u, v = S[j], S[-1] - S[j]
+                    d[j] = 1 - float(u @ v) / max(np.linalg.norm(u) * np.linalg.norm(v), 1e-9)
+            j = int(d.argmax())
+            if d[j] > most:
+                todo += [(seq[:j + 1], rows[:j]), (seq[j + 1:], rows[j + 1:])]
+                continue
+        chain[seq] = seq[0]
+        kept += rows
+    return chain, kept
+
+
+def chains(T: list[dict], P: np.ndarray, p: np.ndarray, p_min: float = P_MIN, margin: float = MARGIN) -> tuple[np.ndarray, list]:
+    """(chain id per atom, the linked rows of P): link(), and with a head cut(). A link that was cut is no pair any
+    more and the atoms are linked again without it, until nothing is cut: the two ends it held are free for the
+    pieces they belong to."""
+    banned = np.zeros(len(P), bool)
+    while True:
+        chain, made = link(T, P, p, p_min, margin, banned)
+        if HEAD is None:
+            return chain, made
+        chain, kept = cut(T, P, made)
+        if len(kept) == len(made):
+            return chain, kept
+        banned[sorted(set(made) - set(kept))] = True
 
 
 def sam_people(T: list[dict], t: np.ndarray, box: np.ndarray, d: dict):
@@ -266,7 +327,7 @@ def main():
             for p_min, margin in ((0.5, 0.5), (0.5, 1.0), (0.5, 2.0), (0.9, 0.5), (0.9, 1.0), (0.9, 2.0), (0.9, 3.0), (0.98, 2.0)):
                 n, atoms_, chains_ = Counter(), 0, 0
                 for _, T, P, X, y, *_ in data[clip]:
-                    chain, made = link(T, P, prob(model, X), p_min, margin)
+                    chain, made = chains(T, P, prob(model, X), p_min, margin)
                     n.update(y[made].tolist())
                     ok = [i for i, A in enumerate(T) if A["solid"]]
                     atoms_, chains_ = atoms_ + len(ok), chains_ + len(set(chain[ok].tolist()))
@@ -281,7 +342,7 @@ def main():
             cams = load_window(Path(run))[2]
             T = atoms(cams, cam)
             P, X = pairs(T)
-            chain, made = link(T, P, prob(model, X))
+            chain, made = chains(T, P, prob(model, X))
             ids, own = np.full(len(cams[cam].conf), -1), np.full(len(cams[cam].conf), -1)
             for i, A in enumerate(T):
                 ids[A["idx"]], own[A["idx"]] = chain[i], i
@@ -299,7 +360,7 @@ def main():
             rows = []
             for cam, T, P, X, y, who, t, span in labelled(Path(a[1]), Path(a[2]), a[3], clip):
                 p = prob(model, X)
-                made = link(T, P, p)[1]
+                made = chains(T, P, p)[1]
                 total.update(y[made].tolist())
                 found = suspects(T, P, made, y, who, t, span)
                 rows += [{"camera": cam, **{k: v for k, v in r.items() if k != "suspects"}, "suspects": " ".join(map(str, r["suspects"]))} for r in found]
