@@ -32,6 +32,8 @@ python -m training.register ball <best.pt> --version <이름> --metrics metrics.
 (`result_v3s.txt`, 2026-12-02. 공 체인 끝까지 거친 점수는 v3 1920에서 338개 중 300개 = 88.8%.)
 검출만 본 점수이고, 파이프라인에서는 cam2의 예비공(라인 밖 공)을 `futsal.ball.static`이 지웁니다.
 
+**정답에 빠진 공이 있습니다 (2026-12-06).** 정답은 SAM 3와 그때의 공 모델이 낸 후보를 사람이 확인한 것이라, 둘 다 못 찾은 공(발 밑의 작은 공, 흐려진 공)은 일부 빠져 있습니다. 새 모델이 그런 공을 찾으면 오검출로 세어집니다. `training/ball/gt_more.py`가 새 모델이 찾았는데 정답과 다른 박스를 확인하는 페이지를 만들고(`page`), 확인 결과를 정답에 합칩니다(`merge`). [docs/ball-3d.md](../../docs/ball-3d.md) 8절의 6차 참고.
+
 ## 연속 프레임 모델 (`training/ball/seq`, 재설계 3단계)
 
 연속 3프레임을 넣어 공 중심의 히트맵을 내는 작은 망입니다. 사람이 단 라벨 없이, 두 카메라 사슬이 만든 10/8의 사전 라벨(`research/ball3d/labels.py`)로 학습합니다. 방법과 점수는 [docs/ball-3d.md 8절](../../docs/ball-3d.md)에 있습니다.

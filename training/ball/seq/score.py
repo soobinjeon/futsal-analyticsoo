@@ -1,14 +1,16 @@
 """Score the multi-frame ball model on the 11/03 ball ground truth, on the videos' own frames.
 
     python -m training.ball.seq.score frames GT_DIR FRAMES.json VIDEO1 VIDEO2 CACHE_DIR
-    python -m training.ball.seq.score MODEL.pt GT_DIR CACHE_DIR [--out metrics.json]
+    python -m training.ball.seq.score MODEL.pt GT_DIR CACHE_DIR [--out metrics.json] [--boxes BOXES.csv]
 
 frames  cuts, for every ground-truth picture, the video's frame it is (research/ball3d/clip_frames.py's FRAMES.json)
         and the frames before and after it: CACHE_DIR/<cam>.npy (pictures, 3, h, w, 3) and <cam>.json (the files).
 The second form runs the model on those and counts as training.ball.eval does (a box at IoU >= 0.3 with the
 picture's ball is a hit, any other box is false, boxes on the parked spare balls are left out), for a row of
 thresholds and for the threshold stored with the model (chosen on the 10/8 validation crops, not here).
+--boxes writes the model's boxes on every picture (file,x1,y1,x2,y2,conf; for training.ball.gt_more).
 """
+import csv
 import json
 import sys
 from pathlib import Path
@@ -78,10 +80,13 @@ def main():
     import torch
 
     from .model import load, peaks
-    out_file = None
+    out_file = box_file = None
     if "--out" in a:
         i = a.index("--out")
         out_file, a = a[i + 1], a[:i] + a[i + 2:]
+    if "--boxes" in a:
+        i = a.index("--boxes")
+        box_file, a = a[i + 1], a[:i] + a[i + 2:]
     net, gt_dir, cache = load(a[0]), Path(a[1]), Path(a[2])
     files, gt = score.load_gt(gt_dir)
     parked = score.load_parked(gt_dir)
@@ -98,6 +103,11 @@ def main():
             with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
                 o = net(pic.contiguous(memory_format=torch.channels_last))
             pred[f] = [tuple(b) for b in peaks(o[:, :, :h, :w], low=THRESHOLDS[0])[0].tolist()]
+    if box_file:
+        with open(box_file, "w", encoding="utf-8", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["file", "x1", "y1", "x2", "y2", "conf"])
+            w.writerows([f, *(round(v, 2) for v in b[:4]), round(b[4], 4)] for f in files for b in pred.get(f, []))
     stored = float(torch.load(a[0], map_location="cpu", weights_only=True).get("threshold", 0.3))
     res = {}
     for t in THRESHOLDS:
