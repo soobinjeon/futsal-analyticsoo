@@ -161,6 +161,18 @@ ID를 경기 안에서만 풀기 때문에 맨 먼저 합니다. 경기 사이�
 
 단계마다 PR로 올립니다. 지금 파이프라인(`futsal.pipeline.analyze`)은 새것이 기준선을 넘을 때까지 그대로 둡니다.
 
+### 지금 눈으로 볼 수 있는 것
+
+모두 이 PC에서만 열립니다(127.0.0.1). 사람이 나오는 그림과 위치 파일은 저장소 밖(`FUTSAL_DATA`)에 둡니다.
+
+| 무엇을 | 어떻게 | 문서 |
+|---|---|---|
+| 새 추적의 결과: 경기 내내 사람마다 한 줄, 2D 지도 | `python research/inview/game.py … OUT_DIR …` 뒤 `python -m service.view OUT_DIR` | [연결기](inview-linker.md) |
+| 같은 결과를 두 카메라 화면에 얹은 확인 영상 | `python research/inview/game.py video OUT_DIR RUNS FROM TO CLIP…` | [연결기](inview-linker.md) |
+| 사전 라벨의 묶음에 선수 이름 붙이기 (연결기의 제안과 함께) | `python -m service.label.names chains.json LABEL_DIR` | [사전 라벨](prelabel.md) |
+| 관절 표본 확인 (360명) | `python -m service.label.joints check.json LABEL_DIR 1008 --clips …` | [사전 라벨](prelabel.md) |
+| 지금 파이프라인의 결과와 확인 영상 | `python -m service.view <결과 폴더>`, `<결과 폴더>/trackview.mp4` | [README](../README.md) |
+
 ## 아직 안 정한 것
 
 - ~~선생 모델을 돌릴 GPU~~ → 연구실 클러스터의 RTX 4090 1장(24 GB)을 씀. 지금까지의 선생 모델은 모두 여기서 돌았음(SAM 3 원래 설정의 재조건화만 2분 클립에서 메모리가 모자람).

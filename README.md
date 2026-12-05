@@ -38,7 +38,7 @@ futsal-analytics/
 │   └── view.py          결과 하나를 뷰어로 열기 (python -m service.view)
 ├── configs/models.toml  모델 목록 (파일, 체크섬, 출처)
 ├── data/matches/        경기별 보정·시간 맞추기 (작은 JSON, git 으로 관리)
-├── research/            연구 스크립트 (53분 전체, 추적기 비교, 정답 채점). 보관용
+├── research/            연구 스크립트. 재설계의 것: prelabel/ (사전 라벨), inview/ (새 추적: 연결기, 경기 전체 결과), bev_review/ (코트 위치), pose_teacher/, sam3_teacher/. 그 밖은 보관용
 ├── docs/                문서
 └── tests/               테스트
 ```
