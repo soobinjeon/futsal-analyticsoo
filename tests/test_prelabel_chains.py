@@ -62,12 +62,18 @@ def test_track_that_changes_person_is_refused():
 
 
 def test_no_link_across_an_ambiguous_clip_border():
-    # two people overlap at the border: nobody is joined to the next clip
+    # two people nearly on top of each other at the border (IoU 0.78): nobody is joined to the next clip
     every = range(100)
-    c0 = clip(0, {1000: (100, every), 2000: (110, every)}, {}, {})
-    c1 = clip(10, {7000: (100, every), 8000: (110, every)}, {}, {})
+    c0 = clip(0, {1000: (100, every), 2000: (105, every)}, {}, {})
+    c1 = clip(10, {7000: (100, every), 8000: (105, every)}, {}, {})
     ch = chains.Chains([c0, c1])
     assert ch.build()["next clip"] == 0 and len(ch.chains()) == 4
+    # side by side with some overlap (IoU 0.33): each goes on as itself
+    c0 = clip(0, {1000: (100, every), 2000: (120, every)}, {}, {})
+    c1 = clip(10, {7000: (100, every), 8000: (120, every)}, {}, {})
+    ch = chains.Chains([c0, c1])
+    assert ch.build()["next clip"] == 2 and sorted(sorted(m) for m in ch.chains()) == [[(0, "cam1", 1000), (1, "cam1", 7000)],
+                                                                                         [(0, "cam1", 2000), (1, "cam1", 8000)]]
 
 
 def test_flagged_tracklet_stays_alone():
