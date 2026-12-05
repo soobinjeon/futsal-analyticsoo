@@ -8,6 +8,9 @@ player, makes a new one, or says "not a player" / "two people in it". A player c
 at the same time, so those players are greyed out. Every choice is saved at once to CHAINS_names.json, keyed by
 tracklet (<clip>/<camera>/<track>), so the names survive when the chains are made again. The pictures are cut from
 the videos in FUTSAL_VIDEOS and kept in CHAINS_thumbs/ (they show people: not for the repository).
+If CHAINS_suggest.json is there (research/inview/suggest.py: which tracklets the in-view linker takes for one
+person), the page says which other chains look like the same person, goes through them one after another, and
+gives them the name with one key. It is a suggestion from the looks: the person decides by the pictures.
 """
 from __future__ import annotations
 
@@ -39,6 +42,8 @@ class Game:
         self.thumbs = chains_file.with_name(chains_file.stem + "_thumbs")
         self.thumbs.mkdir(exist_ok=True)
         raw = json.loads(chains_file.read_text())
+        suggest = chains_file.with_name(chains_file.stem + "_suggest.json")
+        self.suggest = json.loads(suggest.read_text())["tracklets"] if suggest.exists() else {}
         self.match = raw["match"]
         self.clips = {}
         for p in sorted(labels.glob(f"{self.match}_*-*.npz")):
@@ -81,10 +86,12 @@ class Game:
             pick = [cand[i] for i in sorted(set(np.linspace(0, len(cand) - 1, min(want, len(cand))).round().astype(int).tolist()))] if cand else []
             self.shots[ch["id"], c] = pick
             n[c] = [round(x[0], 1) for x in pick]
+        keys = [f"{t['clip']}/{t['camera']}/{t['track']}" for t in ch["tracklets"]]
+        said = {self.suggest[k] for k in keys if k in self.suggest}      # the linker's person, if its tracklets agree
         return {"id": ch["id"], "t0": min(steps) / 10, "t1": max(steps) / 10, "seconds": len(steps) / 10, "boxes": count,
                 "spans": spans, "shots": n, "path": path,
-                "flagged": flagged,
-                "tracklets": [f"{t['clip']}/{t['camera']}/{t['track']}" for t in ch["tracklets"]]}
+                "flagged": flagged, "suggest": said.pop() if len(said) == 1 else None,
+                "tracklets": keys}
 
     def crop(self, chain: int, cam: str, i: int) -> bytes | None:
         shots = self.shots.get((chain, cam), [])
@@ -180,7 +187,9 @@ def main(argv=None):
     game = Game(Path(a.chains).expanduser().resolve(), Path(a.labels).expanduser().resolve())
     threading.Thread(target=game.warm, daemon=True).start()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), handler(game))
-    print(f"{game.match}: 묶음 {len(game.chains)}개 · 이름은 {game.names_file} 에 저장\n→ http://127.0.0.1:{a.port}/   (끝내려면 Ctrl+C)")
+    people = len({c["suggest"] for c in game.chains if c["suggest"] is not None})
+    print(f"{game.match}: 묶음 {len(game.chains)}개" + (f" (연결기의 제안: {people}명)" if people else "")
+          + f" · 이름은 {game.names_file} 에 저장\n→ http://127.0.0.1:{a.port}/   (끝내려면 Ctrl+C)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

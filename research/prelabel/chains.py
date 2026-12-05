@@ -10,7 +10,8 @@ track of one clip and camera with at least MIN_LEN boxes on the court. Two kinds
               PAIR_LEN frames and in at least PAIR_SHARE of the frames either is paired at all while both exist
 A tracklet that build.py's track check put on the list (it may hold two people) is not linked to anything: it stays
 a chain of its own, and the person looks at it alone. The same goes for the suspects of the link check
-(research/inview/bridge.py check: <match>_<clip>_links.csv next to the clip file, if it was run). Links are added strongest first. A link that would put two
+(research/inview/bridge.py check: <match>_<clip>_links.csv next to the clip file, if it was run) and of the people
+check (research/inview/suggest.py: <match>_<clip>_people.csv). Links are added strongest first. A link that would put two
 tracklets of one camera that exist at the same time (>= MIN_LEN frames) into one chain is refused and listed: one
 of the tracklets changes person, or a link is wrong.
 Nothing is joined across a stretch where neither camera has the player, so a chain is never a guess about who came
@@ -41,7 +42,7 @@ def clips_of(folder: Path, match: str) -> list[tuple[dict, dict]]:
     files = [p for p in folder.glob(f"{match}_*-*.npz")]
     out = sorted((load(p) for p in files), key=lambda mc: mc[0]["window_cam1_s"][0])
     for m, _ in out:
-        m["suspects"] = suspects_of(folder / f"{match}_{m['window']}_links.csv")
+        m["suspects"] = suspects_of(folder / f"{match}_{m['window']}_links.csv") | suspects_of(folder / f"{match}_{m['window']}_people.csv")
     for (a, _), (b, _) in zip(out, out[1:]):
         assert abs(a["window_cam1_s"][1] - b["window_cam1_s"][0]) < 0.5, f"clips {a['window']} and {b['window']} are not consecutive"
     return out
@@ -208,7 +209,7 @@ def main():
     total = span[1] - span[0]
     print(f"{match} {span[0]:g}-{span[1]:g} s ({len(clips)} clips): {len(ch.when)} tracklets -> {len(chains)} chains "
           f"(links: next clip {made['next clip']}, cameras {made['cameras']}; refused {len(ch.refused)}; "
-          f"{len(ch.flagged)} tracklets of the track check or the link check kept alone)\n"
+          f"{len(ch.flagged)} tracklets of the track, link or people check kept alone)\n"
           f"   chain length, s: " + "  ".join(f"{int(x)}" for x in length[:25]) + (" ..." if len(length) > 25 else "") + "\n"
           f"   chains longer than half the stretch {int((length > total / 2).sum())}, 10 s or longer {int((length >= 10).sum())}, "
           f"shorter {int((length < 10).sum())} (holding {length[length < 10].sum() / max(length.sum(), 1e-9):.3f} of the chain time)")

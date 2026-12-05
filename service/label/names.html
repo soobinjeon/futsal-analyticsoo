@@ -58,6 +58,9 @@ canvas { display: block; width: 100%; max-width: 460px; height: auto; border-rad
 .chip.cur { outline: 2px solid var(--fg); }
 .state { font-weight: 600; }
 .flag { border-left: 4px solid var(--warn); padding-left: 8px; }
+.suggest { border-left: 4px solid var(--accent); padding-left: 8px; }
+.suggest button { margin: 2px 4px 2px 0; }
+.chip.mate { border-color: var(--accent); border-style: dashed; }
 .cols { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }
 h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
@@ -90,6 +93,7 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
     </div>
     <p id="state" class="state" style="margin:6px 0"></p>
     <p id="flag" class="flag" style="margin:6px 0" hidden>검사에 걸린 조각입니다(다른 카메라의 두 사람과 짝지어졌거나, 화면 안 연결기가 함께 있던 다른 조각과 같은 사람으로 이음). 사진을 시간 순서로 보고, 중간에 사람이 바뀌면 <kbd>M</kbd>, 끝까지 같은 사람이면 그대로 이름을 붙여 주세요.</p>
+    <p id="suggest" class="suggest" style="margin:6px 0" hidden></p>
     <h3>카메라 1</h3><div id="cam1" class="shots"></div>
     <h3>카메라 2</h3><div id="cam2" class="shots"></div>
     <div class="cols">
@@ -104,7 +108,7 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
           <button id="mixed" type="button">두 사람이 섞임 <kbd>M</kbd></button>
           <button id="clear" type="button">이름 지우기 <kbd>Backspace</kbd></button>
         </div>
-        <p class="muted" style="font-size:13px;margin:10px 0 0">선수는 왼쪽 목록에서 고르거나 번호 키를 누릅니다. 처음 보는 선수면 <kbd>N</kbd>. 사진의 노란 박스가 이 묶음의 사람입니다.</p>
+        <p class="muted" style="font-size:13px;margin:10px 0 0">선수는 왼쪽 목록에서 고르거나 번호 키를 누릅니다. 처음 보는 선수면 <kbd>N</kbd>. 사진의 노란 박스가 이 묶음의 사람입니다. 아래 목록에서 점선 테두리는 연결기가 지금 묶음과 같은 사람으로 본 묶음입니다.</p>
       </div>
     </div>
     <h3>모든 묶음 (긴 순서)</h3>
@@ -116,7 +120,7 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
 (() => {
   const $ = (id) => document.getElementById(id);
   const KEYS = "1234567890qwertyuiop";
-  let data, names, cur = 0, saving = null;
+  let data, names, cur = 0, saving = null, note = "";
   const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
@@ -131,6 +135,11 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
     return s;
   };
   const chainsOf = (pid) => data.chains.filter((c) => nameOf(c) === pid);
+  const mates = (c) => c.suggest == null ? [] : data.chains.filter((o) => o !== c && o.suggest === c.suggest);   // same person for the linker
+  const offered = (c) => {                     // the one name the chains of the same suggestion have, or undefined
+    const v = new Set(mates(c).map(nameOf).filter((x) => typeof x === "number" || x === "none"));
+    return v.size === 1 ? [...v][0] : undefined;
+  };
   const blocked = (pid, c) => chainsOf(pid).some((o) => o !== c && overlap(o, c) > 1);
 
   async function save() {
@@ -149,12 +158,48 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
     if (typeof v === "number" && blocked(v, c)) return;
     setName(c, v);
     save();
-    if (v !== undefined) { const n = nextTodo(cur); if (n >= 0) cur = n; }
+    note = "";
+    if (v !== undefined) { const m = nextMate(cur, true), n = m >= 0 ? m : nextTodo(cur); if (n >= 0) cur = n; }
     render();
   }
   function nextTodo(from) {
     for (let k = 1; k <= data.chains.length; k++) { const i = (from + k) % data.chains.length; if (nameOf(data.chains[i]) === undefined) return i; }
     return -1;
+  }
+  function nextMate(from, todo) {              // the next chain of the same suggestion (todo: without a name)
+    const s = data.chains[from].suggest;
+    if (s == null) return -1;
+    for (let k = 1; k < data.chains.length; k++) {
+      const i = (from + k) % data.chains.length, c = data.chains[i];
+      if (c.suggest === s && (!todo || nameOf(c) === undefined)) return i;
+    }
+    return -1;
+  }
+  function spread() {                          // the current chain's name to every chain of the same suggestion without one
+    const c = data.chains[cur], v = nameOf(c);
+    if (typeof v !== "number" && v !== "none") return;
+    let done = 0, skipped = 0;
+    for (const o of mates(c)) {
+      if (nameOf(o) !== undefined) continue;
+      if (typeof v === "number" && blocked(v, o)) skipped++; else { setName(o, v); done++; }
+    }
+    note = `${done}개에 붙였습니다.` + (skipped ? ` ${skipped}개는 같은 시간에 그 선수가 이미 있어 건너뛰었습니다.` : "");
+    save(); render();
+  }
+  function renderSuggest() {
+    const c = data.chains[cur], box = $("suggest"), m = mates(c);
+    box.textContent = ""; box.hidden = !m.length;
+    if (!m.length) return;
+    const v = nameOf(c), o = offered(c), todo = m.filter((x) => nameOf(x) === undefined);
+    const label = (x) => x === "none" ? "선수 아님" : (names.players.find((q) => q.id === x) || { name: "?" }).name;
+    const text = document.createElement("span");
+    text.textContent = `연결기의 제안: 겉모습으로는 이 묶음과 같은 사람인 묶음이 ${m.length}개 더 있습니다(이름 없는 것 ${todo.length}개). 틀릴 수 있으니 사진으로 확인하세요. ${note} `;
+    box.appendChild(text);
+    const add = (html, on, off) => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = html; b.disabled = !!off; b.addEventListener("click", on); box.appendChild(b); };
+    const safe = (t) => t.replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]));
+    if (v === undefined && o !== undefined) add(`제안대로 "${safe(label(o))}" <kbd>Enter</kbd>`, () => assign(o), typeof o === "number" && blocked(o, c));
+    if ((typeof v === "number" || v === "none") && todo.length) add(`같은 제안의 빈 묶음 ${todo.length}개에도 "${safe(label(v))}" <kbd>A</kbd>`, spread);
+    add("같은 제안의 다음 묶음 <kbd>J</kbd>", () => { const n = nextMate(cur, false); if (n >= 0) { cur = n; note = ""; render(); } });
   }
   function newPlayer() {
     const id = Math.max(0, ...names.players.map((p) => p.id)) + 1;
@@ -240,10 +285,11 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
     data.chains.forEach((c, i) => {
       const v = nameOf(c), b = document.createElement("button");
       b.type = "button";
-      b.className = "chip num" + (i === cur ? " cur" : "") + (typeof v === "number" ? " done" : v === "none" ? " none" : v === "mixed" || v === "clash" ? " mixed" : "");
+      b.className = "chip num" + (i === cur ? " cur" : "") + (typeof v === "number" ? " done" : v === "none" ? " none" : v === "mixed" || v === "clash" ? " mixed" : "")
+        + (c.suggest != null && c.suggest === data.chains[cur].suggest && i !== cur ? " mate" : "");
       const p = names.players.find((q) => q.id === v);
       b.textContent = `${i + 1} · ${c.seconds.toFixed(0)}초` + (p ? ` · ${p.name}` : v === "none" ? " · 아님" : v === "mixed" ? " · 섞임" : "");
-      b.addEventListener("click", () => { cur = i; render(); });
+      b.addEventListener("click", () => { cur = i; note = ""; render(); });
       box.appendChild(b);
     });
   }
@@ -255,7 +301,7 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
     $("bar").style.width = `${all ? 100 * got / all : 0}%`;
   }
 
-  function render() { renderPlayers(); renderChain(); renderChips(); renderProgress(); }
+  function render() { renderPlayers(); renderChain(); renderSuggest(); renderChips(); renderProgress(); }
 
   document.addEventListener("keydown", (e) => {
     if (e.target.matches("input, select") || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -263,21 +309,29 @@ h3 { font-size: 13px; margin: 8px 0 0; color: var(--muted); font-weight: 600; }
     if (k === "arrowright") cur = Math.min(cur + 1, data.chains.length - 1);
     else if (k === "arrowleft") cur = Math.max(cur - 1, 0);
     else if (k === " ") { const n = nextTodo(cur); if (n >= 0) cur = n; }
+    else if (k === "j") { const n = nextMate(cur, false); if (n >= 0) cur = n; }
+    else if (k === "a") return void spread();
+    else if (k === "enter") {
+      const c = data.chains[cur], o = offered(c);
+      if (e.target.matches("button, [role=button]") || nameOf(c) !== undefined || o === undefined) return;
+      return void (e.preventDefault(), assign(o));
+    }
     else if (k === "n") return void (e.preventDefault(), newPlayer());
     else if (k === "x") return void assign("none");
     else if (k === "m") return void assign("mixed");
     else if (k === "backspace") return void assign(undefined);
     else if (KEYS.includes(k) && names.players[KEYS.indexOf(k)]) return void assign(names.players[KEYS.indexOf(k)].id);
     else return;
+    note = "";
     e.preventDefault(); render();
   });
   $("new").addEventListener("click", newPlayer);
   $("none").addEventListener("click", () => assign("none"));
   $("mixed").addEventListener("click", () => assign("mixed"));
   $("clear").addEventListener("click", () => assign(undefined));
-  $("prev").addEventListener("click", () => { cur = Math.max(cur - 1, 0); render(); });
-  $("next").addEventListener("click", () => { cur = Math.min(cur + 1, data.chains.length - 1); render(); });
-  $("todo").addEventListener("click", () => { const n = nextTodo(cur); if (n >= 0) cur = n; render(); });
+  $("prev").addEventListener("click", () => { cur = Math.max(cur - 1, 0); note = ""; render(); });
+  $("next").addEventListener("click", () => { cur = Math.min(cur + 1, data.chains.length - 1); note = ""; render(); });
+  $("todo").addEventListener("click", () => { const n = nextTodo(cur); if (n >= 0) cur = n; note = ""; render(); });
 
   fetch("/data").then((r) => r.json()).then((d) => {
     data = d; names = d.names;
