@@ -14,6 +14,9 @@ consecutive clips are taken as one stretch,
           LABEL_DIR/<match>_<clip>.npz, or with --pose from a joint model's output (what a run without SAM 3 has).
 Writes OUT_DIR/tracks.json (futsal.analytics.tracks: one row of x / y per person at 10 frames a second), which
 the 2D viewer opens:  python -m service.view OUT_DIR
+and OUT_DIR/joints.npz, the skeletons of the same people: per camera c one row per box of a kept person, c_person,
+c_k (the row of tracks.json), c_t (the camera's clock), c_kp (23 joints: x, y in the camera's picture, score) and
+c_vis (seen 1, hidden 0, none -1); `people`, `start` and `rate` as tracks.json.
   - a person is kept when seen inside the lines of the court for at least --min-seconds (in all; people who
     stand at the line all game are left out); its number is the linker's;
   - a place is given where a camera sees the person, and through gaps of up to GAP_S seconds (the filter's path);
@@ -22,7 +25,8 @@ the 2D viewer opens:  python -m service.view OUT_DIR
 video   the pipeline's check video (futsal.viz.trackview) of the seconds FROM_S..TO_S on cam1's clock, from
         OUT_DIR/tracks.json and the detections of the runs RUNS_DIR/CLIP that cover them: both cameras' pictures
         with each person's number on the box nearest to where its place falls in that picture (a circle where there
-        is no box), and the 2D map below. Writes OUT_DIR/check_<from>-<to>.mp4.
+        is no box), the skeletons of OUT_DIR/joints.npz in the person's colour, and the 2D map below. Writes
+        OUT_DIR/check_<from>-<to>.mp4.
 tracks.json holds people's places and the video shows people: OUT_DIR belongs outside the repository.
 """
 import json
@@ -82,6 +86,32 @@ def paths(tab: dict, min_s: float = 60.0) -> tuple[list, np.ndarray, dict]:
                      "meeting_points": int(has.sum()), "box_moved_m_px": shift, "foot_height_m": height}
 
 
+def joints_of(tab: dict, top: list) -> dict | None:
+    """The file of skeletons (module docstring) of the people `top`; None for a table saved without joints."""
+    out = {"people": np.array(top, np.int32), "start": np.float64(tab.get("start", 0.0)), "rate": np.float64(RATE)}
+    for c in feet.CAMS:
+        if c + "_joints" not in tab:
+            return None
+        use = np.flatnonzero(np.isin(tab[c + "_person"], top) & (tab[c + "_k"] >= 0) & np.isfinite(tab[c + "_joints"][:, 0, 0]))
+        out |= {c + "_person": tab[c + "_person"][use].astype(np.int32), c + "_k": tab[c + "_k"][use].astype(np.int32),
+                c + "_t": tab[c + "_t"][use], c + "_kp": tab[c + "_joints"][use], c + "_vis": tab[c + "_jvis"][use]}
+    return out
+
+
+def joints_by_step(path: Path, k0: int, k1: int) -> dict:
+    """{camera: {row of tracks.json - k0: [(person, joints)]}} of the rows k0..k1 of a joints file, for the video."""
+    if not path.exists():
+        return {}
+    d, out = np.load(path), {}
+    for c in feet.CAMS:
+        use = np.flatnonzero((d[c + "_k"] >= k0) & (d[c + "_k"] < k1))
+        kp, by = d[c + "_kp"][use], {}
+        for i, (q, k) in enumerate(zip(d[c + "_person"][use].tolist(), d[c + "_k"][use].tolist())):
+            by.setdefault(k - k0, []).append((q, kp[i]))
+        out[c] = by
+    return out
+
+
 def trackset(top: list, xy: np.ndarray, start: float = 0.0) -> TrackSet:
     ts = TrackSet(length=COURT[0], width=COURT[1], fps=RATE, start=start,
                   players=[PlayerTrack(id=int(q), team="?", xy=xy[i], name=f"사람 {q}") for i, q in enumerate(top)])
@@ -101,7 +131,9 @@ def check_video(out: Path, runs: Path, clips: list, t0: float, t1: float, log=pr
     from futsal.geometry.court import Court
     from futsal.pipeline.match import load_team_calibration
     from futsal.viz import trackview
-    ts = cut(TrackSet.load(str(out / "tracks.json")), t0, t1)
+    whole = TrackSet.load(str(out / "tracks.json"))
+    ts = cut(whole, t0, t1)
+    k0 = max(int(round((t0 - whole.start) * whole.fps)), 0)
     covering = []
     for clip in clips:
         s = json.loads((runs / clip / "summary.json").read_text(encoding="utf-8"))
@@ -115,7 +147,8 @@ def check_video(out: Path, runs: Path, clips: list, t0: float, t1: float, log=pr
     dets = {cam: [d for clip, _ in covering for d in detect.load(str(runs / clip / f"det_{cam}.json"))[0]] for cam in videos}
     path = out / f"check_{t0:g}-{t1:g}.mp4"
     trackview.render(str(path), videos, cals, {cam: tuple(o) for cam, o in s["offsets"].items()}, ts, dets,
-                     Court(ts.length, ts.width), ts.start, [], log=log)
+                     Court(ts.length, ts.width), ts.start, [], log=log,
+                     joints=joints_by_step(out / "joints.npz", k0, k0 + ts.n_frames))
     return path
 
 
@@ -142,8 +175,14 @@ def main():
     ts = trackset(top, xy, float(tab.get("start", 0.0)))             # tables written before `start` was kept began at 0
     out.mkdir(parents=True, exist_ok=True)
     ts.dump(str(out / "tracks.json"))
+    skeletons = joints_of(tab, top)
+    if skeletons:
+        np.savez_compressed(out / "joints.npz", **skeletons)
     print(json.dumps(fitted, ensure_ascii=False))
     print(f"{len(top)} people over {xy.shape[1] / RATE / 60:.1f} min -> {out / 'tracks.json'}")
+    if skeletons:
+        n = {c: len(skeletons[c + "_k"]) for c in feet.CAMS}
+        print(f"   skeletons: {n['cam1']} boxes of cam1, {n['cam2']} of cam2 -> {out / 'joints.npz'}")
     print("   person: shown | km | top speed m/s | sprints")
     for p in ts.players:
         print(f"   {p.id:5d}: {p.stats['seen_ratio']:.2f} | {p.stats['distance_m'] / 1000:.2f} | {p.stats['max_speed_ms']:.1f} | {p.stats['sprints']}")

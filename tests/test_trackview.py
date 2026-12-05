@@ -124,3 +124,15 @@ def test_render_run_needs_the_recorded_inputs(tmp_path):
                                            encoding="utf-8")
     with pytest.raises(ValueError, match="gone.mp4"):
         trackview.render_run(str(tmp_path))
+
+
+def test_draw_skeleton_only_sure_joints():
+    from futsal.viz import trackview
+    kp = np.full((23, 3), np.nan)
+    kp[5], kp[6], kp[11] = (100, 100, 0.9), (140, 100, 0.9), (100, 180, 0.1)      # shoulders sure, a hip unsure
+    img = np.zeros((200, 200, 3), np.uint8)
+    trackview.draw_skeleton(img, kp, 0.5, (0, 255, 0))
+    assert img[50, 60].any()                         # the line between the shoulders, at half scale
+    assert not img[70, 50].any()                     # nothing towards the unsure hip
+    assert not img[150:, :].any()
+    trackview.draw_skeleton(img, np.full((23, 3), np.nan), 1.0, (0, 255, 0))      # no joints: nothing to draw

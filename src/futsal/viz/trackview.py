@@ -75,6 +75,30 @@ def court_canvas(court: Court, w: int, h: int, margin: int = 30):
     return base, P
 
 
+# the 23 joints (COCO's 17, then big toe / small toe / heel of the left and of the right foot) as lines
+SKELETON = [(0, 1), (0, 2), (1, 3), (2, 4), (5, 6), (5, 7), (7, 9), (6, 8), (8, 10), (5, 11), (6, 12), (11, 12), (11, 13),
+            (13, 15), (12, 14), (14, 16), (15, 17), (15, 18), (15, 19), (16, 20), (16, 21), (16, 22)]
+
+
+def draw_skeleton(img: np.ndarray, kp: np.ndarray, scale: float, colour: tuple, min_score: float = 0.3) -> None:
+    """A person's joints kp (n, 3: x, y, score in the camera's pixels) as lines on a picture drawn at `scale`. A
+    small figure (under 90 px on the picture) gets thin lines only, so that the person stays visible under them."""
+    ok = np.isfinite(kp).all(-1) & (kp[:, 2] >= min_score)
+    if not ok.any():
+        return
+    p = np.where(ok[:, None], kp[:, :2] * scale, 0).astype(int)
+    lines = [(a, b) for a, b in SKELETON if a < len(kp) and b < len(kp) and ok[a] and ok[b]]
+    big = np.ptp(p[ok], axis=0).max() >= 90
+    if big:
+        for a, b in lines:
+            cv2.line(img, tuple(p[a]), tuple(p[b]), (0, 0, 0), 4, cv2.LINE_AA)
+    for a, b in lines:
+        cv2.line(img, tuple(p[a]), tuple(p[b]), colour, 2 if big else 1, cv2.LINE_AA)
+    if big:
+        for j in np.flatnonzero(ok):
+            cv2.circle(img, tuple(p[j]), 3, (255, 255, 255), -1, cv2.LINE_AA)
+
+
 def _rect(d) -> tuple[float, float, float, float]:
     """A detection's box in calibrated pixels: the stored box, or one rebuilt from the foot point and height for
     caches written before boxes were kept."""
@@ -85,9 +109,10 @@ def _rect(d) -> tuple[float, float, float, float]:
 
 def render(out_path: str, videos: dict[str, str], cals: dict, offsets: dict, ts: TrackSet, dets: dict[str, list],
            court: Court, start: float, events: list[dict], fps_out: float | None = None, tail_s: float = 2.0,
-           log=print) -> int:
+           log=print, joints: dict | None = None) -> int:
     """One output frame per tracking step: camera panels on top, 2D map + event list below. Returns frames written.
-    `offsets` {camera: (offset, drift)}: camera time = (cam1 time - offset) / (1 + drift)."""
+    `offsets` {camera: (offset, drift)}: camera time = (cam1 time - offset) / (1 + drift).
+    `joints` {camera: {tracking step: [(person id, (n, 3) joints in that camera's pixels)]}} are drawn as skeletons."""
     fps_out = fps_out or ts.fps
     readers = {c: FrameReader(v) for c, v in videos.items()}
     det_times = {c: sorted({d.t for d in ds}) for c, ds in dets.items()}
@@ -144,6 +169,8 @@ def render(out_path: str, videos: dict[str, str], cals: dict, offsets: dict, ts:
                             tx, ty = int(u * sc) + 6, int(v * sc) - 6
                         cv2.putText(panel, str(pid), (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 3, cv2.LINE_AA)
                         cv2.putText(panel, str(pid), (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.6, col, 2, cv2.LINE_AA)
+                for pid, kp in (joints or {}).get(cam, {}).get(k, []):
+                    draw_skeleton(panel, kp, sc, color_of(pid))
                 for q, b in enumerate(boxes):           # detections no track claimed: thin grey
                     if q not in taken:
                         x0, y0, x1, y1 = (int(c * sc) for c in _rect(b))
