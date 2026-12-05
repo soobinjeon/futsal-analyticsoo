@@ -13,7 +13,7 @@ picture, and of the frame's candidates
             behind somebody: not to be learned from without a look);
   not ball  every candidate further than FAR ball sizes from the point: there is one ball in play;
   ignored   candidates in between, and those of a spot of the picture where candidates stay (a spare ball, a mark
-            on the floor: STILL) - they are balls to the eye and not the ball in play.
+            on the floor: game.STAY) - they are balls to the eye and not the ball in play.
 Frames without a known place give nothing, but for the ball followed in one camera (docs/ball-3d.md section 9):
 from the first and the last frame of a stretch with a known place the ball is followed in this camera's own
 candidates, frame by frame, for as long as exactly one candidate is where the ball would be (FOLLOW). That is the
@@ -42,7 +42,6 @@ from training.ball import eval as score  # noqa: E402
 CAMS = agree.CAMS
 NEAR, FAR = 1.5, 4.0             # ball sizes from the ball's point: the ball within NEAR, not the ball beyond FAR
 MIN_PX = 4.0                     # and at least this many pixels more, for the far end where a ball is 6 px
-STILL = (12, 60.0, 0.5, 0.1)     # cells of (px) with a candidate of conf >= [3] in at least [2] of the frames of [1] s
 FOLLOW = {"max_s": 2.0,          # how long the ball is followed from a frame with a known place
           "gap_s": 0.12,         # and for how long it may be without a candidate on the way
           "gate": (1.5, 0.5, 4.0),   # the candidate is within [0] ball sizes + [1] of the step it would make + [2] px
@@ -66,28 +65,9 @@ def place_at(chain: dict, ts: np.ndarray, fill_s: float = agree.FILL_S) -> np.nd
     return out
 
 
-def still_cells(boxes: list, times: np.ndarray) -> set:
-    """{(block, cell x, cell y)} of the picture where candidates stay: see STILL."""
-    px, block_s, share, conf = STILL
-    seen, frames = {}, {}
-    for i, B in enumerate(boxes):
-        blk = int(times[i] // block_s)
-        frames[blk] = frames.get(blk, 0) + 1
-        c = agree.centre(B[B[:, 4] >= conf]) if len(B) else np.zeros((0, 2))
-        for cell in {(int(x // px), int(y // px)) for x, y in c}:
-            seen[(blk, *cell)] = seen.get((blk, *cell), 0) + 1
-    return {k for k, n in seen.items() if n >= share * frames[k[0]]}
-
-
-def is_still(still: set, t: float, uv: np.ndarray) -> bool:
-    px, block_s = STILL[0], STILL[1]
-    cx, cy, blk = int(uv[0] // px), int(uv[1] // px), int(t // block_s)
-    return any((blk, cx + dx, cy + dy) in still for dx in (-1, 0, 1) for dy in (-1, 0, 1))
-
-
 def camera_labels(cam, times: np.ndarray, boxes: list, places: np.ndarray, wh=(1920, 1080)) -> dict:
     """The labels of one camera: times are the camera's own, places (n, 3) the ball at each result (NaN: unknown)."""
-    still = still_cells(boxes, times)
+    still = game.staying(boxes, times)
     rows, known = [], []
     for i in np.flatnonzero(np.isfinite(places[:, 0])):
         t, X, B = float(times[i]), places[i], boxes[i]
@@ -101,7 +81,7 @@ def camera_labels(cam, times: np.ndarray, boxes: list, places: np.ndarray, wh=(1
         if ball < 0:
             rows.append((i, *agree.box_at(uv, size * 1.2), 0.0, 2))
         for j, b in enumerate(B):
-            kind = 1 if j == ball else -1 if d[j] <= FAR * size + MIN_PX or is_still(still, t, agree.centre(b)) else 0
+            kind = 1 if j == ball else -1 if d[j] <= FAR * size + MIN_PX or game.stays(still, t, agree.centre(b)) else 0
             rows.append((i, *b, kind))
     r = np.array(rows, float).reshape(-1, 7)
     return {"result": r[:, 0].astype(int), "box": r[:, 1:6], "kind": r[:, 6].astype(int), "known": np.array(known, int)}
