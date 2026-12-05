@@ -167,6 +167,7 @@ ID를 경기 안에서만 풀기 때문에 맨 먼저 합니다. 경기 사이�
 
 | 무엇을 | 어떻게 | 문서 |
 |---|---|---|
+| **전부 한 화면에서**: 작업 상태, 결과, 사람이 확인할 일, GPU, 모델·데이터 | `python -m service.hub` | [README](../README.md), [정리](overview.md) |
 | 새 추적의 결과: 경기 내내 사람마다 한 줄, 2D 지도 | `python research/inview/game.py … OUT_DIR …` 뒤 `python -m service.view OUT_DIR` | [연결기](inview-linker.md) |
 | 같은 결과를 두 카메라 화면에 얹은 확인 영상 | `python research/inview/game.py video OUT_DIR RUNS FROM TO CLIP…` | [연결기](inview-linker.md) |
 | 사전 라벨의 묶음에 선수 이름 붙이기 (연결기의 제안과 함께) | `python -m service.label.names chains.json LABEL_DIR` | [사전 라벨](prelabel.md) |
