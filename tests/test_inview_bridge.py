@@ -76,7 +76,8 @@ def test_which_track_holds_two_people():
     assert found({7: (0.0, 9.0), 8: (3.5, 9.0)}) == [7]                      # 7 goes on after the link: on someone else
     assert found({7: (0.0, 3.0), 8: (1.0, 9.0)}) == [8]                      # 8 was there before: on someone else then
     assert found({7: (0.0, 9.0), 8: (1.0, 9.0)}) == [7, 8]
-    assert found({7: (0.0, 3.3), 8: (3.2, 9.0)}) == [7, 8]                   # they only met inside the gap: cannot tell
+    # they only overlap for a moment around the link: a second track on the same person, nothing to list
+    assert bridge.suspects(T, P, [0], y, who, t, {7: (0.0, 4.0), 8: (2.5, 9.0)}) == []
     assert bridge.suspects(T, P, [0], np.array([1]), who, t, {}) == []       # a link on one track is no finding
     T[1]["idx"] = T[1]["idx"][:5]                                            # too short an atom to accuse a track
     assert bridge.suspects(T, P, [0], y, who, t, {7: (0.0, 9.0), 8: (3.5, 9.0)}) == []
