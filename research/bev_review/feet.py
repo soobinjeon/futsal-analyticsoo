@@ -20,9 +20,9 @@ A pixel is a ray from the camera centre (pose_teacher/compare.py). It prints
   1  the gap between the cameras' box bottoms, per person and along the court
   2  the meeting point of the two cameras' rays to the feet (the standing point: midway between the feet), how
      often there is one and how much it moves from frame to frame
-  3  one camera against the meeting point, along its view and across it: the box bottom, the box bottom moved up
-     by n px, the foot joints cut at a height, by how coarse a pixel is on the ground; n fitted on the first half
-     of the clips and scored on the rest
+  3  one camera against the meeting point, along its view and across it: the box bottom, the box bottom moved
+     away from the camera (by px only, and by m metres + n px), the foot joints cut at a height, by how coarse a
+     pixel is on the ground; fitted on the first half of the clips and scored on the rest
   4  the gap between the cameras after each camera's own correction, and by zone how far each camera's point is
      from the meeting point and from the other camera's
   5  one path per person from both cameras: the steps where the cameras that see the person change
@@ -105,13 +105,37 @@ def split(C, p: np.ndarray, ref: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return (e * u).sum(-1), e[..., 0] * -u[..., 1] + e[..., 1] * u[..., 0]
 
 
-def fit_px(C, box: np.ndarray, step: np.ndarray, ref: np.ndarray) -> float:
-    """How many px to move the box bottom up so that its median error along the view against ref is 0."""
+def away(C, p: np.ndarray, m: float, n: float, step: np.ndarray) -> np.ndarray:
+    """p moved away from the camera: m metres along the view and n px up the picture (step: ground move per px)."""
+    u = p - C[:2]
+    return p + m * u / np.linalg.norm(u, axis=-1, keepdims=True) + n * step
+
+
+def fit_shift(C, box: np.ndarray, step: np.ndarray, ref: np.ndarray) -> tuple[float, float]:
+    """(m metres, n px) to move the box bottom away from the camera so that it has no error along the view against
+    ref, neither in the half of the points where a pixel is fine on the ground nor in the half where it is coarse.
+    A shift in px alone is too much far away, one in metres alone too little: the lowest pixel of a person is the
+    nearer foot (metres), and the far side of a calibration is off by more the farther (px)."""
     e0, _ = split(C, box, ref)
-    s, _ = split(C, ref + step, ref)
-    ok = np.isfinite(e0) & np.isfinite(s)
+    px = np.linalg.norm(step, axis=-1)
+    ok = np.isfinite(e0) & np.isfinite(px)
+    e0, px = e0[ok], px[ok]
+    fine = px < np.median(px)
+    best = (np.inf, 0.0, 0.0)
+    for m in np.arange(0, 1.201, 0.05):
+        for n in np.arange(0, 8.01, 0.25):
+            r = e0 + m + n * px
+            best = min(best, (abs(np.median(r[fine])) + abs(np.median(r[~fine])), float(m), float(n)))
+    return best[1], best[2]
+
+
+def fit_px_only(C, box: np.ndarray, step: np.ndarray, ref: np.ndarray) -> float:
+    """The px alone that leave no median error along the view (what fit_shift replaced; kept to compare)."""
+    e0, _ = split(C, box, ref)
+    px = np.linalg.norm(step, axis=-1)
+    ok = np.isfinite(e0) & np.isfinite(px)
     grid = np.arange(0, 12.01, 0.25)
-    return float(grid[np.argmin([abs(np.median(e0[ok] + g * s[ok])) for g in grid])])
+    return float(grid[np.argmin([abs(np.median(e0[ok] + n * px[ok])) for n in grid])])
 
 
 def far_basis(p: np.ndarray, px: np.ndarray) -> np.ndarray:
@@ -175,18 +199,18 @@ def smooth(obs: np.ndarray, R: np.ndarray, acc: float = ACC, rounds: int = 4, nu
 
 
 def camera_points(g: dict, met: np.ndarray, fit: np.ndarray) -> tuple[dict, dict, dict, dict]:
-    """Every camera's point of a box: as far from the camera as the box bottom moved up n px, in the direction of the
-    foot joints cut at h metres (the moved box bottom alone where no foot joint counts). n and h are the ones that
-    leave no error along the view against the meeting points `met` of the person-frames `fit`.
-    ({camera: (people, frames, 2) points}, {camera: feet seen}, {camera: n}, {camera: h})."""
-    est, feet_seen, npx, height = {}, {}, {}, {}
+    """Every camera's point of a box: as far from the camera as the box bottom moved away by m metres and n px, in
+    the direction of the foot joints cut at h metres (the moved box bottom alone where no foot joint counts). m, n
+    and h are the ones that leave no error along the view against the meeting points `met` of the person-frames
+    `fit`. ({camera: (people, frames, 2) points}, {camera: feet seen}, {camera: (m, n)}, {camera: h})."""
+    est, feet_seen, shift, height = {}, {}, {}, {}
     for c in CAMS:
         s = g[c]
-        npx[c] = fit_px(s["C"], s["box"][fit], s["step"][fit], met[fit])
+        shift[c] = fit_shift(s["C"], s["box"][fit], s["step"][fit], met[fit])
         height[c] = min(HEIGHTS, key=lambda v: abs(np.nanmedian(split(s["C"], foot_point(s["C"], s["floor"], s["ok"], v), met)[0][fit])))
         feet = foot_point(s["C"], s["floor"], s["ok"], height[c])
-        est[c], feet_seen[c] = along_across(s["C"], s["box"] + npx[c] * s["step"], feet), np.isfinite(feet).all(-1)
-    return est, feet_seen, npx, height
+        est[c], feet_seen[c] = along_across(s["C"], away(s["C"], s["box"], *shift[c], s["step"]), feet), np.isfinite(feet).all(-1)
+    return est, feet_seen, shift, height
 
 
 def merged(g: dict, est: dict, feet_seen: dict, acc: float = ACC) -> np.ndarray:
@@ -209,7 +233,8 @@ def merged(g: dict, est: dict, feet_seen: dict, acc: float = ACC) -> np.ndarray:
 
 def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: tuple | None = None) -> dict:
     """Per camera and box of the stretch: t, k (grid frame), conf, court, xy (box bottom on the court), person,
-    kp / vis / floor of LEGS, step (ground move of the box bottom for 1 px up); C the camera centre."""
+    kp / vis / floor of LEGS, step (ground move of the box bottom for 1 px up); C the camera centre. `start`: cam1's
+    clock at grid frame 0."""
     import ident
     import xview
     from build import load
@@ -221,7 +246,7 @@ def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: 
     ids = {c: xview.chain_ids(cams, c, model) for c in cams}
     vec = xview.vectors(cams)
     person, _ = ident.people(cams, xview.join(cams, ids, vec)[0], vec)
-    out = {}
+    out = {"start": np.float64(loaded[0][0])}                        # cam1's clock at grid frame 0, s
     for cam in sorted(cams):
         c, n, at = cams[cam], len(cams[cam].conf), 0
         kp, vis = np.full((n, len(LEGS), 3), np.nan, np.float32), np.full((n, len(LEGS)), -1, np.int8)
@@ -367,18 +392,21 @@ def report(tab: dict) -> None:
     print("3  one camera against the meeting point (positive along: farther from the camera)")
     half = np.arange(a["has"].shape[1]) < a["has"].shape[1] / 2
     fit, rest = has & half, has & ~half
-    est, feet_seen, npx, height = camera_points(g, met, fit)
+    est, feet_seen, shift, height = camera_points(g, met, fit)
     for c in CAMS:
         s, h = g[c], height[c]
-        up, feet = s["box"] + npx[c] * s["step"], foot_point(s["C"], s["floor"], s["ok"], h)
-        print(f"   {c}: n fitted on the first half {npx[c]:.2f} px; scored on the second half: error median {np.nanmedian(np.linalg.norm(up - met, axis=-1)[rest]):.2f} m, "
+        up, feet = away(s["C"], s["box"], *shift[c], s["step"]), foot_point(s["C"], s["floor"], s["ok"], h)
+        only_px = away(s["C"], s["box"], 0, fit_px_only(s["C"], s["box"][fit], s["step"][fit], met[fit]), s["step"])
+        print(f"   {c}: fitted on the first half {shift[c][0]:.2f} m + {shift[c][1]:.2f} px; scored on the second half: error median {np.nanmedian(np.linalg.norm(up - met, axis=-1)[rest]):.2f} m, "
               f"along {np.nanmedian(split(s['C'], up, met)[0][rest]):+.2f} (first half {np.nanmedian(np.linalg.norm(up - met, axis=-1)[fit]):.2f}, {np.nanmedian(split(s['C'], up, met)[0][fit]):+.2f})")
-        for name, p in (("box bottom", s["box"]), (f"box bottom up {npx[c]:.2f} px", up), (f"foot joints at {h} m", feet), ("along: box up, across: feet", est[c])):
-            against(f"{c} {name}", s["C"], np.where(has[..., None], p, np.nan), met, s["px"])
+        for name, p in (("box bottom", s["box"]), ("box bottom moved, px only", only_px), ("box bottom moved, m and px", up), (f"foot joints at {h} m", feet),
+                        ("along: box moved, across: feet", est[c])):
+            against(f"{c} {name}", s["C"], np.where((has & ~half)[..., None], p, np.nan), met, s["px"])
 
     print("4  gap between the cameras on every person-frame both see")
-    for name, p1, p2 in (("box bottom", a["box"], b["box"]), ("box bottom up n px", a["box"] + npx["cam1"] * a["step"], b["box"] + npx["cam2"] * b["step"]),
-                         ("along: box up, across: feet", np.where(feet_seen["cam1"][..., None], est["cam1"], np.nan), np.where(feet_seen["cam2"][..., None], est["cam2"], np.nan))):
+    for name, p1, p2 in (("box bottom", a["box"], b["box"]),
+                         ("box bottom moved", away(a["C"], a["box"], *shift["cam1"], a["step"]), away(b["C"], b["box"], *shift["cam2"], b["step"])),
+                         ("along: box moved, across: feet", np.where(feet_seen["cam1"][..., None], est["cam1"], np.nan), np.where(feet_seen["cam2"][..., None], est["cam2"], np.nan))):
         print(f"   {name:28s} " + spread(np.linalg.norm(p1 - p2, axis=-1)))
 
     print("   by cam2's ground pixel (near cam2 first): cam1's point to the meeting point / cam2's to it / cam1's to cam2's, median m")

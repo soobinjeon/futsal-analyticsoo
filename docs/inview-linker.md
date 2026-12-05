@@ -250,14 +250,17 @@
 
 ```bash
 python research/inview/game.py bridge_model_g1b.json head_g1b.npz $FUTSAL_DATA/prelabel $R 1008 OUT_DIR $ALL
-python -m service.view OUT_DIR
+python -m service.view OUT_DIR                                          # 2D 지도 뷰어
+python research/inview/game.py video OUT_DIR $R 600 660 600-120          # 확인 영상 OUT_DIR/check_600-660.mp4
 ```
+
+확인 영상은 파이프라인의 확인 영상(`futsal.viz.trackview`)과 같은 그림입니다: 위에 두 카메라 화면과 사람 번호, 아래에 2D 지도. 번호는 합친 위치를 각 화면에 되비춰 가장 가까운 박스에 붙인 것이라, 위치가 틀리면 번호가 그 사람의 박스에서 떨어지거나 박스 없이 동그라미로 보입니다. 1분을 만드는 데 1분쯤 걸립니다.
 
 | 10/8 첫 경기 21.2분 | 지금 파이프라인 (2분 실행 11개) | 새 추적 (경기를 한 번에) |
 |---|---|---|
 | 줄(트랙) 수 | 111 (실행마다 ID가 따로) | 10 (선수 10명이 각자 경기 내내 한 줄) |
 | 한 순간에 위치가 있는 사람 (평균) | 9.7 | 9.8 (10명이 다 있는 프레임 86 %) |
-| 이동 거리의 합 | 14.1 km | 14.8 km (2초 이하의 빈 곳을 이은 것 포함. 잇지 않으면 14.2 km) |
+| 이동 거리의 합 | 14.1 km | 14.7 km (2초 이하의 빈 곳을 이은 것 포함. 잇지 않으면 14.1 km) |
 
 - **선 안에서 60초 넘게 보인 사람만 남깁니다.** 이 경기에서는 코트 모서리와 터치라인 바로 밖에 서 있던 두 사람이 빠지고 선수 10명이 남습니다. 교체 선수는 뛴 시간이 60초를 넘으면 남습니다(이 경기에는 없었음).
 - **이동 거리의 합은 지금 파이프라인과 같습니다.** 파이프라인도 지표를 낼 때 경로를 거르기 때문입니다(`futsal.analytics.metrics`). 달라진 것은 합이 아니라, 한 사람이 경기 내내 한 줄이라는 것과 위치입니다(카메라마다 다른 치우침을 고치고 두 카메라를 한 경로로). 사람별로는 맞대지 않았습니다.
@@ -318,4 +321,5 @@ python research/inview/ident.py bridge_model_g1b.json $FUTSAL_DATA/datasets/pers
 # 경기 전체를 결과 형식으로: 사람, 코트 위치, 두 카메라를 한 경로로. 2D 뷰어로 엶
 python research/inview/game.py bridge_model_g1b.json head_g1b.npz $FUTSAL_DATA/prelabel $R 1008 game_1008_g1 $ALL
 python -m service.view game_1008_g1
+python research/inview/game.py video game_1008_g1 $R 600 660 600-120
 ```

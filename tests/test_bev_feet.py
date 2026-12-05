@@ -72,13 +72,15 @@ def test_along_from_one_point_and_bearing_from_another():
     assert np.allclose(feet.along_across(C1, a, np.full(2, np.nan)), a)  # no feet: the point as it is
 
 
-def test_px_of_the_box_bottom_is_found_again():
+def test_shift_of_the_box_bottom_is_found_again_in_metres_and_px():
     rng = np.random.default_rng(0)
-    ref = rng.uniform((5, 2), (35, 18), (500, 2))
+    ref = rng.uniform((5, 2), (35, 18), (2000, 2))
     u = (ref - C1[:2]) / np.linalg.norm(ref - C1[:2], axis=1, keepdims=True)
     step = u * (np.linalg.norm(ref - C1[:2], axis=1, keepdims=True) ** 2 / (2.6 * 1600))      # 1 px up: away from the camera
-    box = ref - 3.5 * step + rng.normal(0, 0.02, (500, 2))
-    assert feet.fit_px(C1, box, step, ref) == 3.5
+    box = ref - 0.2 * u - 3.0 * step + rng.normal(0, 0.02, (2000, 2))    # the nearer foot, and a far side that is off
+    assert feet.fit_shift(C1, box, step, ref) == (0.2, 3.0)
+    assert np.abs(feet.away(C1, box, 0.2, 3.0, step) - ref).max() < 0.1
+    assert feet.fit_px_only(C1, box, step, ref) > 3.5                    # px alone has to make up for the metres
 
 
 def test_filter_follows_the_path_and_ignores_a_jump():
