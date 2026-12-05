@@ -1,6 +1,7 @@
 """Where a person stands on the court, measured with the people known (docs/bev-review.md, section 6).
 
     python research/bev_review/feet.py MODEL.json HEAD.npz LABEL_DIR RUNS_DIR MATCH CLIP [CLIP ...] [--save TABLE.npz]
+                                       [--pose POSE_DIR NAME]
     python research/bev_review/feet.py --load TABLE.npz
 
 The in-view linker's people (research/inview: bridge.py, xview.py, ident.py on the analysis runs RUNS_DIR/CLIP of
@@ -11,6 +12,9 @@ pairs under 2.5 m). The pre-label clip files
 LABEL_DIR/<match>_<clip>.npz give the leg joints of the boxes and which of them are hidden. The ten people with the
 most boxes are used. --save keeps the table of boxes (no pictures, but people's places: outside the repository),
 --load measures again from it without the runs.
+--pose takes the joints from POSE_DIR/<match>_<clip>_<NAME>_<camera>.npy (research/pose_teacher/infer.py, e.g. the
+student of training/pose) instead of the clip files, and a joint counts when the model scores it MIN_SCORE or more:
+what a run without SAM 3 masks has. LABEL_DIR is then not read.
 
 A pixel is a ray from the camera centre (pose_teacher/compare.py). It prints
   1  the gap between the cameras' box bottoms, per person and along the court
@@ -167,7 +171,7 @@ def smooth(obs: np.ndarray, R: np.ndarray, acc: float = ACC, rounds: int = 4, nu
     return out
 
 
-def table(model: dict, labels: Path, runs: Path, match: str, clips: list) -> dict:
+def table(model: dict, labels: Path, runs: Path, match: str, clips: list, pose: tuple | None = None) -> dict:
     """Per camera and box of the stretch: t, k (grid frame), conf, court, xy (box bottom on the court), person,
     kp / vis / floor of LEGS, step (ground move of the box bottom for 1 px up); C the camera centre."""
     import ident
@@ -187,6 +191,13 @@ def table(model: dict, labels: Path, runs: Path, match: str, clips: list) -> dic
         kp, vis = np.full((n, len(LEGS), 3), np.nan, np.float32), np.full((n, len(LEGS)), -1, np.int8)
         floor, step = np.full((n, len(LEGS), 2), np.nan, np.float32), np.full((n, 2), np.nan, np.float32)
         for clip, (_, one) in zip(clips, loaded):
+            if pose:                                                 # one row per box of the run, as the detection file
+                k = np.load(Path(pose[0]) / f"{match}_{clip}_{pose[1]}_{cam}.npy")
+                assert len(k) == len(one[cam].conf), "pose file and detection file differ"
+                kp[at:at + len(k)] = k[:, LEGS]
+                vis[at:at + len(k)] = np.where(np.isfinite(k[:, LEGS, 2]), k[:, LEGS, 2] >= MIN_SCORE, -1)
+                at += len(k)
+                continue
             d = load(labels / f"{match}_{clip}.npz")[1][cam]
 
             def key(t, b):
@@ -415,13 +426,16 @@ def main():
     a = sys.argv[1:]
     if a[:1] == ["--load"]:
         return report(dict(np.load(a[1])))
-    save = None
+    save = pose = None
     if "--save" in a:
         i = a.index("--save")
         save, a = a[i + 1], a[:i] + a[i + 2:]
+    if "--pose" in a:
+        i = a.index("--pose")
+        pose, a = (a[i + 1], a[i + 2]), a[:i] + a[i + 3:]
     import bridge
     bridge.HEAD = dict(np.load(a[1]))
-    tab = table(json.loads(Path(a[0]).read_text(encoding="utf-8")), Path(a[2]), Path(a[3]), a[4], a[5:])
+    tab = table(json.loads(Path(a[0]).read_text(encoding="utf-8")), Path(a[2]), Path(a[3]), a[4], a[5:], pose)
     if save:
         np.savez_compressed(save, **tab)
     report(tab)
