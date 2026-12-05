@@ -1,0 +1,111 @@
+"""Score the multi-frame ball model on the 11/03 ball ground truth, on the videos' own frames.
+
+    python -m training.ball.seq.score frames GT_DIR FRAMES.json VIDEO1 VIDEO2 CACHE_DIR
+    python -m training.ball.seq.score MODEL.pt GT_DIR CACHE_DIR [--out metrics.json]
+
+frames  cuts, for every ground-truth picture, the video's frame it is (research/ball3d/clip_frames.py's FRAMES.json)
+        and the frames before and after it: CACHE_DIR/<cam>.npy (pictures, 3, h, w, 3) and <cam>.json (the files).
+The second form runs the model on those and counts as training.ball.eval does (a box at IoU >= 0.3 with the
+picture's ball is a hit, any other box is false, boxes on the parked spare balls are left out), for a row of
+thresholds and for the threshold stored with the model (chosen on the 10/8 validation crops, not here).
+"""
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from .. import eval as score
+
+THRESHOLDS = (0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6)
+CAMS = ("cam1", "cam2")
+
+
+def cut_frames(gt_dir: Path, table: dict, videos: list, cache: Path) -> None:
+    import cv2
+    files, _ = score.load_gt(gt_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    for cam, video in zip(CAMS, videos):
+        mine = [f for f in files if f.startswith(cam)]
+        at = [table[cam][int(f.split("_")[1][1:])] for f in mine]        # 11/03: a result is a frame
+        cap = cv2.VideoCapture(video)
+        h, w = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        out = np.lib.format.open_memmap(cache / f"{cam}.npy", "w+", np.uint8, (len(mine), 3, h, w, 3))
+        need = {k + d: (i, d + 1) for i, k in enumerate(at) for d in (-1, 0, 1)}
+        idx, got = 0, 0
+        while idx <= max(need) and cap.grab():
+            if idx in need:
+                ok, img = cap.retrieve()
+                if ok:
+                    i, j = need[idx]
+                    out[i, j] = img
+                    got += 1
+            idx += 1
+        out.flush()
+        (cache / f"{cam}.json").write_text(json.dumps({"files": mine, "frames": at}))
+        print(f"{cam}: {len(mine)} pictures, {got} of {len(need)} frames read", flush=True)
+
+
+def tally(pred: dict, files: list, gt: dict, parked: dict, low: float) -> dict:
+    pred = score.drop_parked({f: [b for b in pred.get(f, []) if b[4] >= low] for f in files}, parked)
+    out = {}
+    for cam in (*CAMS, "all"):
+        hit = false = n_gt = 0
+        for f in files:
+            if cam != "all" and not f.startswith(cam):
+                continue
+            n_gt += f in gt
+            found = False
+            for b in sorted(pred[f], key=lambda b: -b[4]):
+                if f in gt and not found and score.iou(b, gt[f]) >= score.IOU:
+                    found = True
+                else:
+                    false += 1
+            hit += found
+        out[cam] = {"gt": n_gt, "hit": hit, "false": false, "p": round(hit / max(hit + false, 1), 4), "r": round(hit / max(n_gt, 1), 4)}
+    return out
+
+
+def line(t: dict) -> str:
+    return "  ".join(f"{c}: P {t[c]['p']:.3f} R {t[c]['r']:.3f} ({t[c]['hit']}/{t[c]['gt']}, false {t[c]['false']})" for c in ("all", *CAMS))
+
+
+def main():
+    a = sys.argv[1:]
+    if a[0] == "frames":
+        cut_frames(Path(a[1]), json.loads(Path(a[2]).read_text()), a[3:5], Path(a[5]))
+        return
+    import torch
+
+    from .model import load, peaks
+    out_file = None
+    if "--out" in a:
+        i = a.index("--out")
+        out_file, a = a[i + 1], a[:i] + a[i + 2:]
+    net, gt_dir, cache = load(a[0]), Path(a[1]), Path(a[2])
+    files, gt = score.load_gt(gt_dir)
+    parked = score.load_parked(gt_dir)
+    pred = {}
+    for cam in CAMS:
+        names = json.loads((cache / f"{cam}.json").read_text())["files"]
+        x = np.load(cache / f"{cam}.npy", mmap_mode="r")
+        for i, f in enumerate(names):
+            pic = torch.from_numpy(np.ascontiguousarray(x[i])).cuda()
+            n, h, w, _ = pic.shape
+            pic = pic.permute(0, 3, 1, 2).reshape(1, n * 3, h, w).float() / 255.0 - 0.5
+            pad = (-h) % 8, (-w) % 8
+            pic = torch.nn.functional.pad(pic, (0, pad[1], 0, pad[0]), mode="replicate")
+            with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+                o = net(pic.contiguous(memory_format=torch.channels_last))
+            pred[f] = [tuple(b) for b in peaks(o[:, :, :h, :w], low=THRESHOLDS[0])[0].tolist()]
+    stored = float(torch.load(a[0], map_location="cpu", weights_only=True).get("threshold", 0.3))
+    res = {}
+    for t in THRESHOLDS:
+        res[str(t)] = tally(pred, files, gt, parked, t)
+        print(f"   conf >= {t:<4}: {line(res[str(t)])}" + ("   <- the model's threshold" if t == stored else ""), flush=True)
+    if out_file:
+        Path(out_file).write_text(json.dumps({"threshold": stored, "by_threshold": res, "pictures": len(files)}, indent=1))
+
+
+if __name__ == "__main__":
+    main()

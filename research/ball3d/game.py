@@ -2,7 +2,8 @@
 same moments (docs/ball-3d.md section 6).
 
     python research/ball3d/game.py VIDEO1 VIDEO2 CAM1.csv[,CAM1b.csv] CAM2.csv[,CAM2b.csv] PTS1.npy PTS2.npy OUT.npz
-                                   [--from 0] [--to END] [--shift 0.0] [--meet 0.5] [--gt GT_DIR CLIP_START|FRAMES.json]
+                                   [--from 0] [--to END] [--shift 0.0] [--meet 0.5] [--low 0.03]
+                                   [--gt GT_DIR CLIP_START|FRAMES.json]
 
 VIDEO1 / VIDEO2 are the match's videos (for the calibration). The CSVs are the ball model's candidates on the frames
 of each video (futsal.ball.detect with a low conf; several files of one camera, e.g. two picture sizes, are merged),
@@ -20,6 +21,8 @@ one chain through the recording (agree.follow).
 
 OUT.npz, one row per cam2 frame on the chain: t (cam2's clock), frame (cam2 frame number), xyz, box1 / box2 (x1 y1
 x2 y2 conf; box1 is cam1's box moved to that moment), miss (m between the rays), linked (follows the row before).
+--low is the confidence from which a box is a candidate (0.03 suits the old model; the multi-frame model of
+training/ball/seq gives many weak peaks and wants 0.2).
 --gt scores it against the ball ground truth as agree.py does. GT_DIR's N-th picture is the frame at CLIP_START +
 N / 30 s if the videos are the clip itself; for the whole videos give clip_frames.py's file (see there).
 """
@@ -168,7 +171,7 @@ def gt_score(gt_dir: Path, where, t1: np.ndarray, t2: np.ndarray, shift: float, 
 
 def main():
     a = sys.argv[1:]
-    opt = {"--from": 0.0, "--to": None, "--shift": 0.0, "--meet": 0.5}
+    opt = {"--from": 0.0, "--to": None, "--shift": 0.0, "--meet": 0.5, "--low": agree.LOW}
     gt = None
     if "--gt" in a:
         i = a.index("--gt")
@@ -178,14 +181,14 @@ def main():
             i = a.index(k)
             opt[k], a = float(a[i + 1]), a[:i] + a[i + 2:]
     videos, lists, pts, out = a[0:2], [x.split(",") for x in a[2:4]], [np.load(p) for p in a[4:6]], a[6]
-    (t1, b1), (t2, b2) = (results(lists[i], pts[i]) for i in range(2))
+    (t1, b1), (t2, b2) = (results(lists[i], pts[i], opt["--low"]) for i in range(2))
     fps = (len(t2) - 1) / (t2[-1] - t2[0])
     k0 = int(np.searchsorted(t2, opt["--from"]))
     k1 = int(np.searchsorted(t2, opt["--to"])) if opt["--to"] is not None else len(t2)
     cams = {c: Camera(i + 1, videos[i]) for i, c in enumerate(CAMS)}
     print(f"cam1 {len(t1)} results at {(len(t1) - 1) / (t1[-1] - t1[0]):.2f} a second, cam2 {len(t2)} at {fps:.2f}; "
           f"cam2 frames {k0}..{k1} ({t2[k0]:.1f}..{t2[k1 - 1]:.1f} s), cam1 = cam2 + {opt['--shift']} s")
-    print(f"candidates at conf >= {agree.LOW}: {np.mean([len(b) for b in b1]):.1f} a frame in cam1, {np.mean([len(b) for b in b2[k0:k1]]):.1f} in cam2")
+    print(f"candidates at conf >= {opt['--low']}: {np.mean([len(b) for b in b1]):.1f} a frame in cam1, {np.mean([len(b) for b in b2[k0:k1]]):.1f} in cam2")
     found = found_pairs(cams, t1, b1, t2, b2, k0, k1, opt["--shift"], opt["--meet"])
     n_pairs = np.array([len(f) for f in found])
     print(f"pairs whose rays pass within {opt['--meet']} m: in {(n_pairs > 0).mean():.0%} of the frames, {n_pairs[n_pairs > 0].mean():.1f} a frame where there is one")

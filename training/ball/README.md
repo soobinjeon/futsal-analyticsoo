@@ -31,3 +31,20 @@ python -m training.register ball <best.pt> --version <이름> --metrics metrics.
 
 (`result_v3s.txt`, 2026-12-02. 공 체인 끝까지 거친 점수는 v3 1920에서 338개 중 300개 = 88.8%.)
 검출만 본 점수이고, 파이프라인에서는 cam2의 예비공(라인 밖 공)을 `futsal.ball.static`이 지웁니다.
+
+## 연속 프레임 모델 (`training/ball/seq`, 재설계 3단계)
+
+연속 3프레임을 넣어 공 중심의 히트맵을 내는 작은 망입니다. 사람이 단 라벨 없이, 두 카메라 사슬이 만든 10/8의 사전 라벨(`research/ball3d/labels.py`)로 학습합니다. 방법과 점수는 [docs/ball-3d.md 8절](../../docs/ball-3d.md)에 있습니다.
+
+```bash
+python -m training.ball.seq.crops  VIDEO LABELS.npz cam1 CROPS_DIR            # 라벨 → 학습 조각 (카메라마다)
+python -m training.ball.seq.train  CROPS_DIR OUT_DIR [--epochs 20]
+python -m training.ball.seq.mine   MODEL.pt VIDEO LABELS.npz cam1 CROPS_DIR   # 모델이 화면 전체에서 틀리는 곳을 조각으로 더함
+python -m training.ball.seq.score  MODEL.pt GT_DIR CACHE_DIR                  # 11/03 정답의 영상 프레임에서 채점
+python -m training.ball.seq.detect MODEL.pt VIDEO OUT.csv                     # 영상 전체의 후보 (futsal.ball.detect와 같은 CSV)
+```
+
+- 11/03 정답 2분(영상 프레임 그대로): P 0.82~0.85에서 R 0.84~0.87(옛 모델 두 크기 합쳐 P 0.82 / R 0.82), 문턱 0.1에서 공의 93~96 %가 후보에 들어옴(옛 모델 87 %).
+- 두 카메라 사슬에 넣으면 오검출 13개에서 맞춘 공이 225 → 239~245개.
+- 조각과 모델 파일은 `FUTSAL_DATA/datasets/ball_seq`, `FUTSAL_RUNS/train/ball_seq`에 둡니다(조각은 사람이 찍힌 사진). **11/03은 채점용이므로 `crops.py`·`mine.py`에 주지 않습니다.**
+- 아직 `configs/models.toml`에 등록하지 않았고, 운영 파이프라인(`futsal.ball`)은 ball_v3_s를 씁니다.
