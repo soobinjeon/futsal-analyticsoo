@@ -50,8 +50,8 @@ source = "없음 (training/court/train_court_pose*.ipynb 로 학습)"
 note = "코트 키포인트 (YOLO pose). 없으면 자동 보정은 분할 모델과 기본 방법만 씀"
 
 [ball_seq]
-file = "ball/ball_seq_v5/best.pt"
-sha256 = "a7e0081fcd66d54e0ea30c16a7071a0374ce251140e2f765e439323be47cf678"
+file = "ball/ball_seq_v6/best.pt"
+sha256 = "d8d02034735991f5748c36024c22223b7d50b75355839d7f0ff8c9f0b551034c"
 optional = true
-source = "training/ball/seq 5차: 10/8 촬영의 사전 라벨(두 카메라 사슬 + 따라간 공)로 학습, 사람 라벨 없음 (2026-12-06)"
-note = "연속 3프레임 히트맵 모델(가중치 94만). 아직 파이프라인이 쓰지 않음(연구용: training.ball.seq.detect). 11/03 정답 2분의 영상 프레임: 문턱 0.5에서 P 0.833 / R 0.873, 두 카메라 사슬(후보 0.3 이상) P 0.957 / R 0.716. docs/ball-3d.md 8절"
+source = "training/ball/seq 6차: 10/8 촬영의 사전 라벨(가만히 있는 후보를 뺀 두 카메라 사슬 + 따라간 공)로 학습, 사람 라벨 없음 (2026-12-06)"
+note = "연속 3프레임 히트맵 모델(가중치 94만). 아직 파이프라인이 쓰지 않음(연구용: training.ball.seq.detect). 11/03 정답 2분의 영상 프레임: 문턱 0.5에서 P 0.823 / R 0.905, 두 카메라 사슬(후보 0.4 이상) P 0.953 / R 0.719. 정답에 없는 진짜 공이 오검출로 세어짐. docs/ball-3d.md 8절"

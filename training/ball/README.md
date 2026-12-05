@@ -44,7 +44,7 @@ python -m training.ball.seq.score  MODEL.pt GT_DIR CACHE_DIR                  # 
 python -m training.ball.seq.detect MODEL.pt VIDEO OUT.csv                     # 영상 전체의 후보 (futsal.ball.detect와 같은 CSV)
 ```
 
-- 지금의 모델은 5차(`ball_seq` = ball_seq_v5): 틀린 곳 더하기(`mine.py`), 놓은 박스를 공으로(`--placed ball`), 한 카메라만 보는 공(`crops.py --followed`)까지 넣은 것.
+- 지금의 모델은 6차(`ball_seq` = ball_seq_v6): 틀린 곳 더하기(`mine.py`), 놓은 박스를 공으로(`--placed ball`), 한 카메라만 보는 공(`crops.py --followed`)을 넣고, 가만히 있는 후보(예비공·가로등)가 낀 쌍을 뺀 사슬의 라벨로 학습한 것. 11/03 한 카메라, 문턱 0.5에서 P 0.823 / R 0.905(옛 모델 P 0.821 / R 0.817).
 - 11/03 정답 2분(영상 프레임 그대로): 문턱 0.5에서 P 0.833 / R 0.873(옛 모델 두 크기 합쳐 P 0.821 / R 0.817), 문턱 0.1에서 공의 96 %가 후보에 들어옴(옛 모델 87 %).
 - 두 카메라 사슬에 넣으면 P 0.945 / R 0.666 → P 0.972 / R 0.707(후보 0.4 이상). 라벨은 P 0.942 / R 0.716 → P 0.943 / R 0.831.
 - 조각과 모델 파일은 `FUTSAL_DATA/datasets/ball_seq`, `FUTSAL_RUNS/train/ball_seq`에 둡니다(조각은 사람이 찍힌 사진). **11/03은 채점용이므로 `crops.py`·`mine.py`에 주지 않습니다.**
