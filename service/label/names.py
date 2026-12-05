@@ -72,15 +72,18 @@ class Game:
             m = pts[np.floor(pts[:, 0]) == s]
             path.append([int(s), round(float(np.median(m[:, 1])), 2), round(float(np.median(m[:, 2])), 2)])
         n = {}
+        flagged = any(t.get("flagged") for t in ch["tracklets"])
+        want = SAMPLES * 2 if flagged else SAMPLES                     # a tracklet that may change person: more pictures
         for c in CAMS:
             cand = sorted(rows[c])
             clear = [x for x in cand if x[1]]
-            cand = clear if len(clear) >= SAMPLES else cand
-            pick = [cand[i] for i in sorted(set(np.linspace(0, len(cand) - 1, min(SAMPLES, len(cand))).round().astype(int).tolist()))] if cand else []
+            cand = clear if len(clear) >= want else cand
+            pick = [cand[i] for i in sorted(set(np.linspace(0, len(cand) - 1, min(want, len(cand))).round().astype(int).tolist()))] if cand else []
             self.shots[ch["id"], c] = pick
             n[c] = [round(x[0], 1) for x in pick]
         return {"id": ch["id"], "t0": min(steps) / 10, "t1": max(steps) / 10, "seconds": len(steps) / 10, "boxes": count,
                 "spans": spans, "shots": n, "path": path,
+                "flagged": flagged,
                 "tracklets": [f"{t['clip']}/{t['camera']}/{t['track']}" for t in ch["tracklets"]]}
 
     def crop(self, chain: int, cam: str, i: int) -> bytes | None:

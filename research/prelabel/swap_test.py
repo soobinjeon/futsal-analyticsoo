@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build import CAMS, MIN_LEN, load, steps, two_people  # noqa: E402
+from build import CAMS, MIN_LEN, load, steps, together, two_people  # noqa: E402
 
 from training.person.eval import iou_matrix  # noqa: E402
 
@@ -48,12 +48,12 @@ def main():
         for k, c in enumerate(CAMS):
             d, o = cams[c], cams[CAMS[1 - k]]
             p = np.flatnonzero(d["pair"] >= 0)
-            o_track, o_time = o["track"], steps(o["t"])
+            o_track, apart = o["track"], together(o["track"], steps(o["t"]), o["box"], o["src"])
             for a, b, f in swaps(d):
                 tr = d["track"].copy()
                 later = d["frame"] >= f
                 tr[later & (d["track"] == a)], tr[later & (d["track"] == b)] = b, a
-                bad = two_people(tr[p], o_track[d["pair"][p]], o_track, o_time)
+                bad = two_people(tr[p], o_track[d["pair"][p]], apart)
                 seen = min(int(((d["track"][p] == t) & side[p]).sum()) for t in (a, b) for side in (~later, later)) >= MIN_LEN
                 here[int(seen), int(a in bad or b in bad)] += 1
         total += here

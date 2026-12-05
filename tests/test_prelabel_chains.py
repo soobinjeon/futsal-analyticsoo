@@ -68,3 +68,31 @@ def test_no_link_across_an_ambiguous_clip_border():
     c1 = clip(10, {7000: (100, every), 8000: (110, every)}, {}, {})
     ch = chains.Chains([c0, c1])
     assert ch.build()["next clip"] == 0 and len(ch.chains()) == 4
+
+
+def test_flagged_tracklet_stays_alone():
+    # build.py's track check put cam1 track 1000 on the list: it is linked to nothing, the rest as before
+    every = range(100)
+    meta, cams = clip(0, {1000: (100, every), 2000: (400, every)}, {5000: (800, every), 6000: (1200, every)}, {1000: 5000, 2000: 6000})
+    for d in cams.values():
+        d["look"] = np.where(d["track"] == 1000, chains.TRACK_BIT, 0).astype(np.uint8)
+    ch = chains.Chains([(meta, cams)])
+    assert ch.build()["cameras"] == 1
+    assert sorted(sorted(m) for m in ch.chains()) == [[(0, "cam1", 1000)], [(0, "cam1", 2000), (0, "cam2", 6000)], [(0, "cam2", 5000)]]
+
+
+def test_two_tracks_on_one_person_are_not_two_people():
+    from build import together, two_people
+    # the other camera: 5000 all along, 6000 a second track on the same person, 7000 somebody else, 8000 no detector box
+    step = np.r_[np.arange(40), np.arange(20, 40), np.arange(40), np.arange(40)]
+    track = np.r_[np.full(40, 5000), np.full(20, 6000), np.full(40, 7000), np.full(40, 8000)]
+    box = np.r_[np.tile([100., 100, 140, 200], (40, 1)), np.tile([104., 100, 144, 200], (20, 1)), np.tile([400., 100, 440, 200], (40, 1)),
+                np.tile([0., 0, 800, 60], (40, 1))]
+    src = np.r_[np.zeros(100, np.uint8), np.ones(40, np.uint8)]
+    apart = together(track, step, box, src)
+    assert apart[frozenset((5000, 6000))] == 0 and apart[frozenset((5000, 7000))] == 40 and apart[frozenset((5000, 8000))] == 0
+    mine = np.full(30, 1000)
+    assert two_people(mine, np.r_[np.full(15, 5000), np.full(15, 6000)], apart) == set()
+    assert two_people(mine, np.r_[np.full(15, 5000), np.full(15, 8000)], apart) == set()
+    assert two_people(mine, np.r_[np.full(15, 5000), np.full(15, 7000)], apart) == {1000}
+    assert two_people(mine, np.r_[np.full(26, 5000), np.full(4, 7000)], apart) == set()          # under MIN_LEN frames
