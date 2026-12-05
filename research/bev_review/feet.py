@@ -26,6 +26,8 @@ A pixel is a ray from the camera centre (pose_teacher/compare.py). It prints
      that it never saw
   7  each camera's far side moved towards the other camera's points where that camera is clearly nearer (a
      linear field, zero where the camera's own pixel is fine): fitted on the first half, the gap on the second
+  8  one filtered path per person from both cameras (far sides moved, a camera with hidden feet left out when the
+     other sees the feet): distance and speed, next to the box bottoms frame by frame
 The meeting point is not the truth: it leans on both calibrations, and where one camera is far its error moves the
 point (section 6 of the document).
 """
@@ -382,6 +384,31 @@ def report(tab: dict) -> None:
         for part, m in (("first half", feet_both & half), ("second half", feet_both & ~half)):
             by = " | ".join(f"{np.median(gp[z]):.2f} / {np.percentile(gp[z], 90):.2f}" for z in (m & (b["px"] >= lo) & (b["px"] < hi) for lo, hi in BANDS))
             print(f"   {name:16s} {part:11s} gap median {np.median(gp[m]):.2f}  90 % {np.percentile(gp[m], 90):.2f}  over 1 m {np.mean(gp[m] > 1):.3f} | by cam2's ground pixel: {by}")
+
+    print(f"8  one filtered path per person from both cameras, {a['has'].shape[1] * DT / 60:.1f} min")
+    obs, R = [], []
+    for c in CAMS:
+        o, m = other[c], feet_both
+        p = est[c] - far_basis(est[c], g[c]["px"]) @ far_fit(est[c][m], g[c]["px"][m], est[o][m], g[o]["px"][m])     # fitted on the whole stretch
+        use = g[c]["has"] & (feet_seen[c] | ~(g[o]["has"] & feet_seen[o]))
+        obs.append(np.where(use[..., None], p, np.nan))
+        R.append(noise(g[c]["C"], p, g[c]["px"], feet_seen[c]))
+    obs, R = np.stack(obs, 2), np.stack(R, 2)
+    raw, _ = path(g, est, "box")
+    total = {}
+    for acc in (ACC / 2, ACC, ACC * 2, ACC * 4):
+        way = np.stack([smooth(obs[i], R[i], acc=acc) for i in range(len(top))])
+        d = np.where(seen_any[:, 1:] & seen_any[:, :-1], np.linalg.norm(way[:, 1:] - way[:, :-1], axis=-1), np.nan)
+        total[acc] = np.nansum(d, 1) / 1000
+        if acc == ACC:
+            d0 = np.where(seen_any[:, 1:] & seen_any[:, :-1], np.linalg.norm(raw[:, 1:] - raw[:, :-1], axis=-1), np.nan)
+            print("   person: seen | one camera only | km, box bottoms frame by frame -> filtered | filtered speed m/s median, 99 %, most | steps over 8 m/s before -> after")
+            for i, q in enumerate(top):
+                v = d[i][np.isfinite(d[i])] / DT
+                print(f"   {q:5d}: {seen_any[i].mean():.2f} | {np.mean((a['has'][i] ^ b['has'][i])[seen_any[i]]):.2f} | {np.nansum(d0[i]) / 1000:.2f} -> {total[acc][i]:.2f} | "
+                      f"{np.median(v):.2f}, {np.percentile(v, 99):.2f}, {v.max():.2f} | {np.nanmean(d0[i][np.isfinite(d0[i])] / DT > 8):.4f} -> {np.mean(v > 8):.4f}")
+            print(f"   all: {np.nansum(d0) / 1000:.1f} km -> {total[acc].sum():.1f} km")
+    print("   the sum with the filter's acceleration noise at " + ", ".join(f"{k:g} m/s2: {v.sum():.1f} km" for k, v in total.items()))
 
 
 def main():
