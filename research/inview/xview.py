@@ -1,6 +1,6 @@
 """Join one camera's chains of the in-view linker through the other camera's chains (docs/inview-linker.md).
 
-    python research/inview/xview.py MODEL.json GT_CLIP_DIR CAM VIDEO_OFFSET_S RUN_DIR [RUN_DIR ...]
+    python research/inview/xview.py MODEL.json GT_CLIP_DIR CAM VIDEO_OFFSET_S RUN_DIR [RUN_DIR ...] [--head HEAD.npz]
 
 Each camera's atoms are linked by bridge.py (MODEL.json from its fit). Then, per grid frame, the people of the two
 cameras on the court are matched by their place on the court (one to one, the nearest overall): a match counts when
@@ -95,9 +95,14 @@ def main():
     from measure import load_window
     from pieces import Truth
     from score import report
-    model, truth, cam = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")), Truth(Path(sys.argv[2]), float(sys.argv[4])), sys.argv[3]
+    a = sys.argv[1:]
+    if "--head" in a:                                                # the recording's appearance head (look.py)
+        i = a.index("--head")
+        bridge.HEAD = dict(np.load(a[i + 1]))
+        a = a[:i] + a[i + 2:]
+    model, truth, cam = json.loads(Path(a[0]).read_text(encoding="utf-8")), Truth(Path(a[1]), float(a[3])), a[2]
     alone, both, made, refused = [], [], 0, 0
-    for run in sys.argv[5:]:
+    for run in a[4:]:
         cams = load_window(Path(run))[2]
         ids = {c: chain_ids(cams, c, model) for c in cams}
         group, m, r = join(cams, ids)

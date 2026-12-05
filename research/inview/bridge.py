@@ -4,6 +4,7 @@
     python research/inview/bridge.py fit MODEL.json LABEL_DIR RUNS_DIR MATCH CLIP [CLIP ...] [--hold CLIP ...]
     python research/inview/bridge.py score MODEL.json GT_CLIP_DIR CAM VIDEO_OFFSET_S RUN_DIR [RUN_DIR ...]
     python research/inview/bridge.py check MODEL.json LABEL_DIR RUNS_DIR MATCH CLIP [CLIP ...]
+    (any of them with --head HEAD.npz: the recording's own appearance head of look.py in place of the ReID vectors)
 
 The pieces to join ("atoms") are the current tracker's in-view tracklets
 (futsal.track.tracklets.conservative_tracklets): cut wherever two people come close, so each holds one person
@@ -21,11 +22,13 @@ fit    teaches the model from pre-label clip files (docs/prelabel.md) and the ru
 score  links the atoms of the runs and scores them on a tracking ground truth, as pieces.py does.
 check  the third check of the pre-labels (docs/prelabel.md): links the atoms of pre-labelled clips and lists every
        link whose two atoms (each at least CHECK_LEN frames) lie on two SAM 3 tracks that exist together. Either
-       the link is wrong or a SAM 3 track changed person; of the first four looked at, three were the track, and
-       the wrong link was between two atoms of 5 frames. The track that must then hold two people
-       is the one before the link if it goes on after the link, the one after it if it was there before (both if
-       neither can be told). Writes LABEL_DIR/<match>_<clip>_links.csv (also when it is empty: the clip was
-       checked); research/prelabel/chains.py keeps the suspect tracks out of every chain.
+       the link is wrong or a SAM 3 track changed person; the wrong link among the first ones looked at was between
+       two atoms of 5 frames. If the link is right, the track before it holds two people when it goes on for more
+       than BEYOND seconds after the link (it is on somebody else there), and the track after it when it began
+       more than BEYOND seconds before the link. A track that only overlaps the other for a moment is a second
+       track on the same person or a slip of under a second, and is not listed. Writes
+       LABEL_DIR/<match>_<clip>_links.csv (also when it is empty: the clip was checked);
+       research/prelabel/chains.py keeps the suspect tracks out of every chain.
 Linking: a pair is linked when its probability is at least P_MIN and its log odds are at least MARGIN above those
 of every rival. The rivals of the pair a, b are the other open pairs at its two ends that cannot be true together
 with it: a, c unless c starts after b has ended (then a, b, c can be one chain), and d, b unless d ended before a
@@ -47,8 +50,9 @@ for p in ("", "research/prelabel", "research/sam3_teacher", "research/bev_review
 MAX_GAP = 100                               # grid frames (10 a second)
 REACH = (1.0, 0.5)                          # box heights: the two ends lie within REACH[0] + REACH[1] * gap
 N_END, CLEAN = 10, (0.5, 40, 0.2)           # boxes in an end's picture; clean box: conf >=, height >=, IoU with others <=
-SOLID, CHECK_LEN = 5, 10                    # frames
+SOLID, CHECK_LEN, BEYOND = 5, 10, 1.0       # frames, frames, seconds
 P_MIN, MARGIN = 0.9, 2.0
+HEAD = None                                 # a recording's appearance head (look.py), set by --head
 FEATURES = ["picture distance of the two ends", "picture distance of the whole atoms",
             "motion error / height", "distance / height", "|log height ratio|", "log gap", "distance / height / gap"]
 
@@ -75,22 +79,32 @@ def atom(ks: np.ndarray, idx: np.ndarray, box: np.ndarray, reid: np.ndarray, cle
             "v0": velocity(slice(0, 6)), "v1": velocity(slice(-6, None))}
 
 
-def atoms(cams: dict, cam: str, rate: float = 10.0) -> list[dict]:
-    from futsal.track.tracklets import conservative_tracklets
-
+def overlap(c) -> np.ndarray:
+    """Per box of a camera: the largest IoU with another box of its frame."""
     from training.person.eval import iou_matrix
-    c = cams[cam]
     over = np.zeros(len(c.conf))
     for idx in c.by_k.values():
         if len(idx) > 1:
             m = iou_matrix(c.xyxy[idx].astype(float), c.xyxy[idx].astype(float))
             np.fill_diagonal(m, 0)
             over[idx] = m.max(1)
+    return over
+
+
+def atoms(cams: dict, cam: str, rate: float = 10.0) -> list[dict]:
+    """The tracklets of a camera. HEAD (look.py) replaces the ReID vectors in their pictures, not in how they are cut."""
+    from futsal.track.tracklets import conservative_tracklets
+    c = cams[cam]
+    over = overlap(c)
+    reid = c.reid
+    if HEAD is not None:
+        import look
+        reid = look.apply(HEAD, c.reid)
     out = []
     for tr in conservative_tracklets(cams, cam, rate):
         ks = np.array(sorted(tr))
         idx = np.array([tr[k].boxes[0][1] for k in ks])
-        out.append(atom(ks, idx, c.xyxy[idx].astype(float), c.reid[idx],
+        out.append(atom(ks, idx, c.xyxy[idx].astype(float), reid[idx],
                         (c.conf[idx] >= CLEAN[0]) & (c.h[idx] >= CLEAN[1]) & (over[idx] <= CLEAN[2])))
     return out
 
@@ -207,9 +221,9 @@ def suspects(T: list[dict], P: np.ndarray, made: list, y: np.ndarray, who: list,
         if y[i] != 0 or min(len(T[a]["idx"]), len(T[b]["idx"])) < CHECK_LEN:
             continue
         ta, tb = float(t[T[a]["idx"][-1]]), float(t[T[b]["idx"][0]])
-        hit = [k for k, on in ((who[a], span[who[a]][1] > tb), (who[b], span[who[b]][0] < ta)) if on]
-        out.append({"before_track": who[a], "before_until_s": round(ta, 3), "after_track": who[b], "after_from_s": round(tb, 3),
-                    "suspects": hit or [who[a], who[b]]})
+        hit = [k for k, on in ((who[a], span[who[a]][1] > tb + BEYOND), (who[b], span[who[b]][0] < ta - BEYOND)) if on]
+        if hit:
+            out.append({"before_track": who[a], "before_until_s": round(ta, 3), "after_track": who[b], "after_from_s": round(tb, 3), "suspects": hit})
     return out
 
 
@@ -230,7 +244,12 @@ def labelled(labels: Path, runs: Path, match: str, clip: str) -> list:
 
 
 def main():
+    global HEAD
     mode, a = sys.argv[1], sys.argv[2:]
+    if "--head" in a:
+        i = a.index("--head")
+        HEAD = dict(np.load(a[i + 1]))
+        a = a[:i] + a[i + 2:]
     if mode == "fit":
         hold = a[a.index("--hold") + 1:] if "--hold" in a else []
         clips = a[4:a.index("--hold")] if "--hold" in a else a[4:]
@@ -288,7 +307,7 @@ def main():
                 w = csv.DictWriter(f, ["camera", "before_track", "before_until_s", "after_track", "after_from_s", "suspects"])
                 w.writeheader()
                 w.writerows(rows)
-            print(f"{a[3]}_{clip}: {len(rows)} links across two SAM 3 tracks that exist together"
+            print(f"{a[3]}_{clip}: {len(rows)} links say that a SAM 3 track holds two people"
                   + "".join(f"\n   {r['camera']} track {r['before_track']} until {r['before_until_s']:.1f} s = track {r['after_track']} from "
                             f"{r['after_from_s']:.1f} s; holds two people: {r['suspects']}" for r in rows))
         print(f"all clips: links on one SAM 3 track {total[1]}, across two that exist together {total[0]}, the pre-labels cannot tell {total[-1]}")
