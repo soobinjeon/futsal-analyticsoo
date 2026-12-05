@@ -115,3 +115,9 @@ def test_suspect_of_the_link_check_stays_alone(tmp_path):
     ch = chains.Chains([c0])
     ch.build()
     assert sorted(sorted(m) for m in ch.chains()) == [[(0, "cam1", 1000)], [(0, "cam1", 2000), (0, "cam2", 6000)], [(0, "cam2", 5000)]]
+
+
+def test_suspect_of_the_people_check_is_read_the_same_way(tmp_path):
+    # research/inview/suggest.py: a tracklet with two of the linker's people in it
+    (tmp_path / "m_0-10_people.csv").write_text("camera,from_s,to_s,people,suspects\ncam1,258.8,358.8,6 x840; 4 x59,1\n", encoding="utf-8")
+    assert chains.suspects_of(tmp_path / "m_0-10_people.csv") == {("cam1", 1)}
