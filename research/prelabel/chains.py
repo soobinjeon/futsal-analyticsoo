@@ -4,8 +4,8 @@
 
 LABEL_DIR holds build.py's files of consecutive clips of MATCH (<match>_<start>-<length>.npz). A tracklet is a SAM 3
 track of one clip and camera with at least MIN_LEN boxes on the court. Two kinds of links, both conservative:
-  next clip   the same camera, the last frame of a clip and the first of the next (0.1 s apart): boxes with
-              IoU >= NEXT_IOU that are each other's best, nothing else above NEXT_OTHER on either
+  next clip   the same camera, the last frame of a clip and the first of the next (under 0.1 s apart): boxes with
+              IoU >= NEXT_IOU, and NEXT_MARGIN above the IoU either has with any other box
   cameras     tracklets of the two cameras paired by build.py (same place on the court, same looks) in at least
               PAIR_LEN frames and in at least PAIR_SHARE of the frames either is paired at all while both exist
 A tracklet that build.py's track check put on the list (it may hold two people) is not linked to anything: it stays
@@ -32,7 +32,7 @@ from build import CAMS, LOOK, MIN_LEN, load, steps  # noqa: E402
 
 from training.person.eval import iou_matrix, load_mot  # noqa: E402
 
-NEXT_IOU, NEXT_OTHER, PAIR_LEN, PAIR_SHARE = 0.5, 0.2, 10, 0.8
+NEXT_IOU, NEXT_MARGIN, PAIR_LEN, PAIR_SHARE = 0.5, 0.4, 10, 0.8
 TRACK_BIT = next(bit for bit, text in LOOK.items() if text.startswith("in a track"))
 
 
@@ -117,7 +117,7 @@ class Chains:
                         y = int(m[x].argmax())
                         others = np.delete(m[x], y).max(initial=0.0), np.delete(m[:, y], x).max(initial=0.0)
                         ta, tb = (i, c, int(d["track"][a[x]])), (i + 1, c, int(e["track"][b[y]]))
-                        if m[x, y] >= NEXT_IOU and max(others) < NEXT_OTHER and ta in self.when and tb in self.when:
+                        if m[x, y] >= NEXT_IOU and m[x, y] - max(others) >= NEXT_MARGIN and ta in self.when and tb in self.when:
                             out.append((1e6 + float(m[x, y]), ta, tb, "next clip"))
         return sorted((l for l in out if l[1] not in self.flagged and l[2] not in self.flagged), key=lambda l: -l[0])
 

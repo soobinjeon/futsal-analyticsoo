@@ -1,0 +1,32 @@
+# 사전 라벨로 지금 사람 모델(YOLO26x COCO)을 미세조정하는 기준선. 사람이 그린 라벨은 없습니다 (docs/prelabel.md).
+#   python -m training.train training/person/configs/prelabel_x.toml
+name = "person_pl_x"
+area = "person"
+
+[dataset]
+name = "person_1008_game1"                # → FUTSAL_DATA/datasets/person/person_1008_game1
+classes = ["person"]
+
+[[dataset.sources]]                       # 10/8 첫 경기. 6~10분(360-120, 480-120)은 채점 정답과 같은 시간이라 뺌
+match = "1008"
+clips = ["0-120", "120-120", "240-120", "720-120", "840-120", "960-120", "1080-120", "1200-73"]
+split = "train"
+every = 5                                 # 초당 2장
+
+[[dataset.sources]]                       # 학습 중 점수와 best.pt 고르기에만 씀. 채점 구간과 겹치지 않음
+match = "1008"
+clips = ["600-120"]
+split = "val"
+every = 5
+
+[train]
+model = "person"                          # configs/models.toml 의 person (YOLO26x COCO) 에서 시작
+epochs = 20
+imgsz = 1280
+batch = 4
+workers = 8
+plots = false
+
+[eval]
+imgsz = 1280
+every = 5

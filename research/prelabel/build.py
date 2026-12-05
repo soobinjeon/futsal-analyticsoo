@@ -6,10 +6,13 @@ RUN_DIR is a run of futsal.pipeline.analyze (both cameras' boxes at 10 Hz) that 
 (research/sam3_teacher/run.py OUT SIZE RUN_DIR:cam, SIZE as there, e.g. 1008n) and joints
 (research/pose_teacher/infer.py). Three labellers that fail in different ways check each other; no ground truth.
 
-A row of the file is a person in a frame of one camera: a detector box with conf >= MIN_CONF, or a SAM 3 person
-without one (IoU < 0.5 with every such box). The checks, for the people on the court:
+A row of the file is a person in a frame of one camera: a detector box with conf >= MIN_CONF (src 0), a weaker
+detector box that a SAM 3 person is on (src 2: the detector alone was not sure, the two together are), or a SAM 3
+person with no detector box at all (src 1; "on" a box is IoU >= 0.5). The weaker boxes that no SAM 3 person is on are
+nobody's rows; they are kept apart (low_*), for training to leave those places out. The checks, for the people on
+the court:
   mask     no SAM 3 person on a detector box: no mask, no track -> look
-           a SAM 3 person without a detector box -> look (it has no joints)
+           a SAM 3 person without any detector box -> look (it has no joints)
   joints   a joint outside the SAM 3 mask (TOL px) is marked hidden; that is a label, not a reason to look
   cameras  the same player in the other camera (research/bev_review/measure.pairs): the rays of the foot joints
            visible in both should meet. Further apart than RAY_CM (median of those joints) -> look
@@ -98,32 +101,42 @@ def doubles(sam, part: np.ndarray) -> np.ndarray:
 def camera(sam, cam, kp: np.ndarray) -> dict:
     """The rows of one camera: detector boxes with their SAM 3 person, then the SAM 3 people without a box."""
     n = len(cam.conf)
-    det = np.flatnonzero(cam.conf >= MIN_CONF)
-    by = defaultdict(list)
+    det, weak = np.flatnonzero(cam.conf >= MIN_CONF), np.flatnonzero(cam.conf < MIN_CONF)
+    by, by_weak = defaultdict(list), defaultdict(list)
     for i in det:
         by[int(cam.fid[i])].append(i)
+    for i in weak:
+        by_weak[int(cam.fid[i])].append(i)
     part, stride = tracklets(sam), sam.info["stride"]
     twice = doubles(sam, part)
     srow, alone = np.full(n, -1), []                               # SAM 3 row of a box; SAM 3 rows without a box
     for fr, rows in sorted(sam.by_frame.items()):
         rows = [r for r in rows if not twice[r]]
-        if not rows:
-            continue
         di = by.get((fr - 1) * stride, [])
-        if not di:
-            alone += rows
-            continue
-        m = iou_matrix(cam.xyxy[di].astype(float), sam.rows[rows, 2:6])
-        for a, i in enumerate(di):
-            j = int(m[a].argmax())
-            if m[a, j] >= 0.5:
-                srow[i] = rows[j]
-        alone += [r for r, best in zip(rows, m.max(0)) if best < 0.5]
+        if rows and di:
+            m = iou_matrix(cam.xyxy[di].astype(float), sam.rows[rows, 2:6])
+            for a, i in enumerate(di):
+                j = int(m[a].argmax())
+                if m[a, j] >= 0.5:
+                    srow[i] = rows[j]
+            rows = [r for r, best in zip(rows, m.max(0)) if best < 0.5]
+        wi = by_weak.get((fr - 1) * stride, [])
+        if rows and wi:                                            # the weaker boxes: each SAM 3 person left takes its best
+            m = iou_matrix(cam.xyxy[wi].astype(float), sam.rows[rows, 2:6])
+            for b, r in enumerate(rows):
+                a = int(m[:, b].argmax())
+                if m[a, b] >= 0.5 and srow[wi[a]] < 0:
+                    srow[wi[a]] = r
+            taken = {int(srow[i]) for i in wi}
+            rows = [r for r in rows if r not in taken]
+        alone += rows
+    weak, low = weak[srow[weak] >= 0], weak[srow[weak] < 0]
+    boxes = np.r_[det, weak]                                       # the rows on a detector box: first the sure ones
     alone = np.array(alone, int)
     # the people SAM 3 has alone: a time and a place on the court from the box's bottom centre
     frame_s = np.polyfit(cam.fid[det], cam.t[det], 1)
     a_fid = (sam.rows[alone, 0].astype(int) - 1) * stride
-    t_of = dict(zip(cam.fid[det].tolist(), cam.t[det].tolist()))   # the frame's own time where a detector box has it
+    t_of = dict(zip(cam.fid.tolist(), cam.t.tolist()))             # the frame's own time where a detector box has it
     a_t = np.array([t_of.get(int(f), np.polyval(frame_s, f)) for f in a_fid], float)
     a_box = sam.rows[alone, 2:6]
     a_xy = np.array([calibration_at(cam.cal, float(t)).to_pitch(np.array([[(b[0] + b[2]) / 2, b[3]]]))[0]
@@ -132,18 +145,21 @@ def camera(sam, cam, kp: np.ndarray) -> dict:
     for i in det[srow[det] >= 0]:
         if np.isfinite(kp[i, :, 0]).all():
             vis[i] = sam.inside(srow[i], kp[i, :, :2], TOL)
-    sr = np.concatenate([srow[det], alone])
-    xy = np.concatenate([cam.xy_raw[det], a_xy])
+    sr = np.concatenate([srow[boxes], alone])
+    xy = np.concatenate([cam.xy_raw[boxes], a_xy])
     on = np.isfinite(xy).all(1)
     on[on] = court.contains(xy[on], 0.0)
-    return {"det": det, "doubles": len(set(part[twice].tolist())), "src": np.r_[np.zeros(len(det), np.uint8), np.ones(len(alone), np.uint8)],
-            "frame": np.r_[cam.fid[det], a_fid].astype(np.int32), "t": np.r_[cam.t[det], a_t],
-            "box": np.concatenate([cam.xyxy[det], a_box]).astype(np.float32),
-            "conf": np.r_[cam.conf[det], sam.rows[alone, 6]].astype(np.float32),
+    src = np.r_[np.zeros(len(det), np.uint8), np.full(len(weak), 2, np.uint8), np.ones(len(alone), np.uint8)]
+    return {"det": det, "doubles": len(set(part[twice].tolist())), "src": src,
+            "frame": np.r_[cam.fid[boxes], a_fid].astype(np.int32), "t": np.r_[cam.t[boxes], a_t],
+            "box": np.concatenate([cam.xyxy[boxes], a_box]).astype(np.float32),
+            "conf": np.r_[cam.conf[boxes], sam.rows[alone, 6]].astype(np.float32),
             "court": on, "xy": xy.astype(np.float32), "sam": sr,
             "track": np.where(sr >= 0, part[np.maximum(sr, 0)], -1).astype(np.int32),
-            "kp": np.concatenate([kp[det], np.full((len(alone), 23, 3), np.nan, np.float32)]).astype(np.float32),
-            "vis": np.concatenate([vis[det], np.full((len(alone), 23), -1, np.int8)])}
+            "kp": np.concatenate([kp[boxes], np.full((len(alone), 23, 3), np.nan, np.float32)]).astype(np.float32),
+            "vis": np.concatenate([vis[boxes], np.full((len(alone), 23), -1, np.int8)]),
+            "low_frame": cam.fid[low].astype(np.int32), "low_box": cam.xyxy[low].astype(np.float32),
+            "low_conf": cam.conf[low].astype(np.float32)}
 
 
 def together(track: np.ndarray, step: np.ndarray, box: np.ndarray, src: np.ndarray) -> Counter:
@@ -227,7 +243,7 @@ def build(run: Path, sam_dir: Path, size: str, pose: Path, model: str) -> tuple[
         p["mbits"] = (np.concatenate([sam.bits[sam.off[j]:sam.off[j + 1]] for j in p["sam"][got]])
                       if len(got) else np.zeros(0, np.uint8))
         for name in ("src", "frame", "t", "box", "conf", "court", "xy", "track", "kp", "vis", "pair", "ray_cm", "look",
-                     "mbox", "moff", "mbits"):
+                     "mbox", "moff", "mbits", "low_frame", "low_box", "low_conf"):
             out[f"{c}_{name}"] = p[name]
     out["meta"] = np.array(json.dumps({
         "match": run.parent.name, "window": run.name, "window_cam1_s": s["window_cam1_s"], "rate_hz": s["rate_hz"],
@@ -251,19 +267,23 @@ def build(run: Path, sam_dir: Path, size: str, pose: Path, model: str) -> tuple[
              "hidden": float(hidden.mean()), "hidden_feet": float(hidden[:, FEET].mean()),
              "all_visible": float((~hidden.any(1)).mean()), "look": sum(int((p["look"] > 0).sum()) for p in per) / n,
              "why": dict(why), "tracks": [len(t) for t in tr], "split": len(split[0]) + len(split[1]), "clean": clean,
-             "off_court": sum(int((~x).sum()) for x in people), "doubles": sum(p["doubles"] for p in per)}
+             "off_court": sum(int((~x).sum()) for x in people), "doubles": sum(p["doubles"] for p in per),
+             "weak": [sum(int(((p["src"] == 2) & (p["court"] == on)).sum()) for p in per) for on in (True, False)],
+             "low": sum(len(p["low_frame"]) for p in per)}
     return out, stats
 
 
 def load(path: Path) -> tuple[dict, dict]:
     """(meta, {camera: arrays}) of a pre-label file. Per camera, one row per person and frame:
-      src     0 detector box, 1 SAM 3 person without one       frame   frame of the video window (0 = its start)
+      src     0 detector box, 2 a weaker one with a SAM 3      frame   frame of the video window (0 = its start)
+              person on it, 1 SAM 3 person without a box
       t       camera clock, s                                  box     x1, y1, x2, y2, px
-      conf    the detector's (src 0) or SAM 3's (src 1)        court   the foot point is on the court
+      conf    the detector's (src 0, 2) or SAM 3's (src 1)     court   the foot point is on the court
       xy      foot point on the court, m                       track   SAM 3 tracklet, -1 none
       kp      23 joints: x, y, the pose model's score          vis     per joint 1 in the mask, 0 hidden, -1 unknown
       pair    row of the same player in the other camera, -1   ray_cm  how far the foot rays of the pair are apart
-      look    bits of meta["look"]: why a person has to look   mask(i) the SAM 3 mask inside mbox[i], or None"""
+      look    bits of meta["look"]: why a person has to look   mask(i) the SAM 3 mask inside mbox[i], or None
+    and low_frame, low_box, low_conf: the detector boxes under MIN_CONF that no SAM 3 person is on (not rows)."""
     z = np.load(path)
     meta = json.loads(str(z["meta"]))
     cams = {}
@@ -301,6 +321,8 @@ def main():
         review(Path(f"{stem}_review.csv"), out)
         n = s["people"]
         print(f"{s['key']}: {n} people on the court (rows of both cameras; {s['off_court']} more off it), SAM 3 at {size}\n"
+              f"   weaker detector boxes  conf under {MIN_CONF}: with a SAM 3 person on them {s['weak'][0]} on the court and "
+              f"{s['weak'][1]} off it (rows); with none {s['low']} (kept apart)\n"
               f"   seen by both cameras   {s['paired']:.3f} of the people; a foot joint visible in both for {s['foot_seen']:.3f} "
               f"of the pairs, rays apart {s['ray_cm']:.0f} cm (median), > {RAY_CM:.0f} cm for {s['apart']:.3f}\n"
               f"   joints marked hidden   {s['hidden']:.3f} of all joints, {s['hidden_feet']:.3f} of the foot joints; "
