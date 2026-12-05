@@ -102,3 +102,16 @@ def test_two_tracks_on_one_person_are_not_two_people():
     assert two_people(mine, np.r_[np.full(15, 5000), np.full(15, 8000)], apart) == set()
     assert two_people(mine, np.r_[np.full(15, 5000), np.full(15, 7000)], apart) == {1000}
     assert two_people(mine, np.r_[np.full(26, 5000), np.full(4, 7000)], apart) == set()          # under MIN_LEN frames
+
+
+def test_suspect_of_the_link_check_stays_alone(tmp_path):
+    every = range(100)
+    c0 = clip(0, {1000: (100, every), 2000: (400, every)}, {5000: (800, every), 6000: (1200, every)}, {1000: 5000, 2000: 6000})
+    (tmp_path / "m_0-10_links.csv").write_text("camera,before_track,before_until_s,after_track,after_from_s,suspects\n"
+                                               "cam2,5000,3.1,7000,3.6,5000\n", encoding="utf-8")
+    assert chains.suspects_of(tmp_path / "m_0-10_links.csv") == {("cam2", 5000)}
+    assert chains.suspects_of(tmp_path / "m_10-10_links.csv") == set()
+    c0[0]["suspects"] = chains.suspects_of(tmp_path / "m_0-10_links.csv")
+    ch = chains.Chains([c0])
+    ch.build()
+    assert sorted(sorted(m) for m in ch.chains()) == [[(0, "cam1", 1000)], [(0, "cam1", 2000), (0, "cam2", 6000)], [(0, "cam2", 5000)]]
