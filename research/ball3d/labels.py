@@ -2,7 +2,7 @@
 camera in which the ball's 3D place is known, which candidate is the ball and which are certainly not.
 
     python research/ball3d/labels.py VIDEO1 VIDEO2 CAM1.csv[,CAM1b.csv] CAM2.csv[,CAM2b.csv] PTS1.npy PTS2.npy
-                                     CHAIN.npz OUT.npz [--gt GT_DIR CLIP_START|FRAMES.json]
+                                     CHAIN.npz OUT.npz [--low 0.03] [--gt GT_DIR CLIP_START|FRAMES.json]
 
 CHAIN.npz is game.py's output; the other arguments are game.py's. The ball's place at a camera's own frame is the
 chain's place at that moment: the row of the chain, or the straight line between two rows that follow each other
@@ -131,9 +131,13 @@ def main():
     if "--gt" in a:
         i = a.index("--gt")
         gt, a = (Path(a[i + 1]), game.gt_where(a[i + 2])), a[:i] + a[i + 3:]
+    low = agree.LOW
+    if "--low" in a:                                                 # as game.py's
+        i = a.index("--low")
+        low, a = float(a[i + 1]), a[:i] + a[i + 2:]
     videos, lists, pts, chain, out = a[0:2], [x.split(",") for x in a[2:4]], [np.load(p) for p in a[4:6]], dict(np.load(a[6])), a[7]
     shift = float(chain["shift"])
-    res = [game.results(lists[i], pts[i]) for i in range(2)]
+    res = [game.results(lists[i], pts[i], low) for i in range(2)]
     cams = {c: game.Camera(i + 1, videos[i]) for i, c in enumerate(CAMS)}
     lab, save = {}, {}
     for n, c in enumerate(CAMS):
