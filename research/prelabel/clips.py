@@ -2,8 +2,9 @@
 
     python research/prelabel/clips.py MATCH START END [--clip 120] [--size 1008n] [--pose rtmw-x]
 
-MATCH is the folder of the recording under FUTSAL_VIDEOS (its two *_sync.mp4), START and END seconds on cam1's
-clock. Per clip of --clip seconds, each step in its own process (one model on the GPU at a time) and skipped when
+MATCH is the folder of the recording under FUTSAL_VIDEOS: its two *_sync.mp4, or where no start-aligned copies
+were cut (12/1, 12/3) the two originals that data/matches/<MATCH>/sync.json names (analyze takes the clocks'
+difference from that file). START and END are seconds on cam1's clock. Per clip of --clip seconds, each step in its own process (one model on the GPU at a time) and skipped when
 its result is there:
   boxes    python -m futsal.pipeline.analyze --no-video     FUTSAL_RUNS/<match>/<start>-<length>
   tracks   research/sam3_teacher/run.py, both cameras       FUTSAL_DATA/prelabel/work/sam3
@@ -20,6 +21,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from futsal import paths  # noqa: E402
+from futsal.calib import nearfar  # noqa: E402
+
+
+def match_videos(folder: Path) -> list[str]:
+    """[cam1's video, cam2's] of a recording's folder: see the module docstring."""
+    videos = sorted(str(p) for p in folder.glob("*_sync.mp4"))
+    if len(videos) == 2:
+        return videos
+    found = {}
+    for p in sorted(folder.glob("*.mp4")):
+        f = nearfar.find_video(str(p))
+        if f:
+            found[f[1]] = str(p)
+    assert sorted(found) == [1, 2], f"two *_sync.mp4, or the two videos of data/matches/{folder.name}/sync.json, expected in {folder}"
+    return [found[1], found[2]]
 
 
 def step(log: Path, *args: str) -> bool:
@@ -38,8 +54,7 @@ def main():
     ap.add_argument("--size", default="1008n")
     ap.add_argument("--pose", default="rtmw-x")
     a = ap.parse_args()
-    videos = sorted(str(p) for p in (paths.videos() / a.match).glob("*_sync.mp4"))
-    assert len(videos) == 2, f"two *_sync.mp4 expected in {paths.videos() / a.match}"
+    videos = match_videos(paths.videos() / a.match)
     out = paths.data() / "prelabel"
     sam, pose = out / "work" / "sam3", out / "work" / "pose"
     out.mkdir(parents=True, exist_ok=True)
