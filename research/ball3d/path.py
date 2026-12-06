@@ -32,7 +32,8 @@ CHAIN.npz is game.py's, LABELS.npz labels.py's (with the ball followed in one ca
 OUT.npz, one row per cam2 frame in which the ball is seen: frame, t, xyz (NaN: flying), how (0 both cameras, 1 cam1
 alone, 2 cam2 alone, 3 / 4 cam1 / cam2 alone and flying, 5 / 6 a tracklet of cam1 / cam2 alone, 7 on the arc
 between the chain's end and a landing, 8 on the arc of a bounce, 9 an island: no place), big (one camera alone
-and its box is BIG times a floor ball's).
+and its box is BIG times a floor ball's), box1 / box2 (each camera's own box of the ball in that frame: the
+chain's, else the followed ball's, else a tracklet's; NaN where the camera has none. show.py draws them).
 """
 import sys
 from pathlib import Path
@@ -173,6 +174,22 @@ def arcs(t2: np.ndarray, chain: dict, xyz: np.ndarray, how: np.ndarray, when: np
     return known, count
 
 
+def own_boxes(t2: np.ndarray, chain: dict, seen: dict, shift: float) -> np.ndarray:
+    """Each camera's own box of the ball on cam2's frames (2, n, 5), NaN where it has none. seen: {camera:
+    [(times on its clock, boxes (m, 5))]}, the later of the list over the earlier; the chain's boxes over both."""
+    out = np.full((2, len(t2), 5), np.nan)
+    for n, c in enumerate(CAMS):
+        for t, B in seen[c]:
+            if len(t):
+                tc = t - (shift if n == 0 else 0.0)
+                k = np.clip(np.searchsorted(t2, tc), 1, len(t2) - 1)
+                k = np.where(np.abs(t2[k - 1] - tc) < np.abs(t2[k] - tc), k - 1, k)
+                ok = np.abs(t2[k] - tc) <= 0.02
+                out[n, k[ok]] = B[ok, :5]
+        out[n, chain["frame"]] = chain["box1" if n == 0 else "box2"][:, :5]
+    return out
+
+
 def outside(p: np.ndarray) -> np.ndarray:
     """How far (m) the floor points (n, 2+) are outside the lines (0 inside)."""
     return np.maximum.reduce([-p[:, 0], p[:, 0] - COURT[0], -p[:, 1], p[:, 1] - COURT[1], np.zeros(len(p))])
@@ -259,7 +276,7 @@ def main():
     cams = {c: game.Camera(i + 1, videos[i]) for i, c in enumerate(CAMS)}
 
     print("1  one camera alone against the place from both (m on the floor plan: median, 90% within):")
-    one = {}
+    one, mine = {}, {}
     for n, c in enumerate(CAMS):
         t, B, kind = lab[c + "_t"], lab[c + "_box"], lab[c + "_kind"]
         m = kind == 1
@@ -278,6 +295,7 @@ def main():
         floor, _, wide = alone(cams[c], B[f], t[f])
         ok = np.isfinite(floor[:, 0])
         one[c] = (t[f][ok], floor[ok], wide[ok] > BIG)
+        mine[c] = [(t[f][ok], B[f][ok])]
         print(f"   {c}, followed alone: {f.sum()} frames, box {np.median(wide[ok]):.2f} x a floor ball's, {(wide[ok] > BIG).mean():.0%} over {BIG}")
 
     print(f"2  one camera's candidates joined on their own (over {TRACK['min_s']} s, median conf {TRACK['conf']} or more, moving {TRACK['move_px']:.0f} px or more):")
@@ -307,6 +325,7 @@ def main():
               f"where the chain has the ball ({known.sum()} frames): on its box {same.mean():.1%}, elsewhere {(~same).sum()}")
         ok = np.isfinite(floor[:, 0]) & ~off[own]
         more[c] = (times[r][ok], floor[ok], wide[ok] > BIG)
+        mine[c].insert(0, (times[r][ok], B[ok]))
 
     lens = {c: (cams[c].C, cams[c].f) for c in CAMS}
     P0, P1, P = joined(t2, chain, one, shift), joined(t2, chain, one, shift, more), joined(t2, chain, one, shift, more, lens)
@@ -356,7 +375,8 @@ def main():
             print(f"   {lo}-{hi if hi < 1e8 else ''} s: {g.sum()} stretches, {len(idx) / len(t2):.1%} of the time; a candidate of {low} or more in {(best[idx] >= low).mean():.0%}, "
                   f"of 0.5 or more in {(best[idx] >= 0.5).mean():.0%}; a tracklet's place in {flat[idx].mean():.0%}")
     k = np.flatnonzero(how >= 0)
-    np.savez_compressed(out, frame=k, t=t2[k], xyz=P["xyz"][k], how=how[k], big=P["big"][k])
+    own = own_boxes(t2, chain, mine, shift)
+    np.savez_compressed(out, frame=k, t=t2[k], xyz=P["xyz"][k], how=how[k], big=P["big"][k], box1=own[0, k], box2=own[1, k], shift=shift)
     print("->", out)
 
 
