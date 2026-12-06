@@ -1,7 +1,7 @@
 """A calibration carried over to the stretches where the camera was turned (12/1: a phone at the fence beside the goal
 that was pushed round about 25 times in 2 h 24 min).
 
-    python -m futsal.calib.chain MATCH CAM [--step 20] [--min-score 0.3] [--keep 0.7]
+    python -m futsal.calib.chain MATCH CAM [--step 20] [--min-score 0.3] [--keep 0.7] [--redo T [T ...]]
 
 track.py follows a camera that slides by a few pixels: it measures a shift of the picture. A camera that is turned or
 zoomed on the spot it stands on changes the picture by a homography K2 R K1^-1 (a rotation and two focal lengths, five
@@ -33,6 +33,16 @@ Segments made here have "source": "tracked", "via": "features" and "anchor_t" (t
 placement that was looked at and is right where it counts (12/1 cam1, 3316 - 4429 s: the camera turned towards the
 fence, its own sideline out of the picture, goal line and halfway line under the court, the near arc 20 px beside
 it; 0.23). SHARP and MAX_MOVE stay.
+
+--redo T: the stretch that holds the second T loses its court first and gets it back from its neighbours as above.
+For a stretch whose court lies on the white lines and is still wrong, which only the other camera can tell
+(research/ball3d/calib_check.py: the two cameras' rays of the ball pass 15 cm from one another where they pass at
+3 - 4 cm in the stretch before). 12/3 cam2 from 2697 s: the anchor by lines (line_anchor) had the far end of the
+halfway line from two lines that are both nearly level in the picture, so its place along them was loose, and the
+court was about 10 px to the side in the middle of the picture, where every line is level and none shows it. The
+stretch before it (the same anchor followed and fitted to all lines by track.py) agreed with cam1; carried over
+the turn it gives 3 cm here too. When the redone stretch holds the calibration's own frame (t_sec), the file's
+single-frame H_near / H_far are replaced by the stretch's as well.
 """
 import json
 import sys
@@ -196,6 +206,16 @@ def nearest(segments: list, t: float, n: int = 3) -> list:
     return sorted(done, key=lambda s: max(s["t0"] - t, t - s["t1"], 0.0))[:n]
 
 
+def forget(result: dict, times) -> list:
+    """The stretches of `result` that hold one of the seconds `times` are left without a court; they are returned."""
+    gone = [s for s in result["segments"] if s["source"] != "unresolved" and any(s["t0"] <= t < s["t1"] for t in times)]
+    for s in gone:
+        for k in ("via", "anchor_t", "shift", "drift"):
+            s.pop(k, None)
+        s.update(source="unresolved", H_near=None, H_far=None, score=0.0)
+    return gone
+
+
 def chain(source, result: dict, step: float = 20.0, log=print) -> dict:
     """`result` (calib_cam<N>.json) with the stretches without a court filled where the camera was only turned."""
     places = []
@@ -240,11 +260,20 @@ def main(argv=None):
             opt[k] = float(a[a.index(k) + 1])
             del a[a.index(k):a.index(k) + 2]
     step, MIN_SCORE, KEEP = opt["--step"], opt["--min-score"], opt["--keep"]
+    redo = []
+    if "--redo" in a:
+        i = a.index("--redo")
+        redo, a = [float(x) for x in a[i + 1:]], a[:i]
     match, cam = a[0], int(a[1])
     folder = Path(match_dir(match))
     result = json.loads((folder / f"calib_cam{cam}.json").read_text(encoding="utf-8"))
     from futsal.calib import auto_match
+    for s in forget(result, redo):
+        print(f"   {s['t0']:8.1f} - {s['t1']:8.1f} s: its court is left out and looked for again")
     result = chain(Source(result["video"]), result, step, log=lambda m: print(m, flush=True))
+    own = [s for s in result["segments"] if s.get("via") and s["t0"] <= float(result.get("t_sec", -1.0)) < s["t1"]] if redo else []
+    if own:                                                          # the single-frame calibration follows its stretch
+        result.update(H_near=own[0]["H_near"], H_far=own[0]["H_far"])
     for s in result["segments"]:
         print(f"   {s['t0']:8.1f} - {s['t1']:8.1f} s: {s['source']}, score {s.get('score', 0):.2f}" + (f", carried to {s['anchor_t']:.0f} s" if s.get("via") else ""))
     written, _ = auto_match.write_outputs(result, str(folder), cam)
