@@ -26,16 +26,21 @@ CHAIN.npz is game.py's, LABELS.npz labels.py's (with the ball followed in one ca
      - islands: a stretch shorter than ISLAND_S that no ball reaches from the place before it or leaves to the
        place after it (over FAR m at more than FAST m/s), while the place after it is reached from the one before.
        Another ball, or a pair of two other things. No place (how 9).
+   And one thing gives a place: a gap of at most BETWEEN_S between two places that a ball gets from one to the
+   other is filled straight between them (how 10). Only gaps that short: measured against the ground truth, the
+   ball is on the straight line in gaps up to 0.3 s and mostly not in longer ones (docs/ball-3d.md section 10).
    How much of the time has a place then, and how far the place jumps where the source changes.
 
 4  What there is in the stretches that have no place without the tracklets: candidates in one camera or none.
 
 --gt counts the path's boxes against the ball ground truth (game.py's arguments): in every picture the box of the
-camera the frame's place (or its flying ball) comes from, by where it comes from (SOURCES).
+camera the frame's place (or its flying ball) comes from, by where it comes from (SOURCES); a filled frame has
+no box of its own: a floor ball's box is put where each camera would see the filled place.
 
 OUT.npz, one row per cam2 frame in which the ball is seen: frame, t, xyz (NaN: flying), how (0 both cameras, 1 cam1
 alone, 2 cam2 alone, 3 / 4 cam1 / cam2 alone and flying, 5 / 6 a tracklet of cam1 / cam2 alone, 7 on the arc
-between the chain's end and a landing, 8 on the arc of a bounce, 9 an island: no place), big (one camera alone
+between the chain's end and a landing, 8 on the arc of a bounce, 9 an island: no place, 10 filled straight
+between the places before and after), big (one camera alone
 and its box is BIG times a floor ball's), box1 / box2 (each camera's own box of the ball in that frame: the
 chain's, else the followed ball's, else a tracklet's; NaN where the camera has none. show.py draws them).
 """
@@ -63,8 +68,10 @@ SAME_PX = 12.0                   # a tracklet's box within this (or half its wid
 COURT = (40.0, 20.0)
 FAST, FAR = 35.0, 3.0            # a step of more than FAR m at more than FAST m/s: no ball makes it
 ISLAND_S = 5.0                   # an island is shorter than this
+BETWEEN_S = 0.3                  # a gap of at most this between two places is filled straight between them
 SOURCES = (("both cameras", {0: (0, 1)}), ("followed in one camera", {1: (0,), 2: (1,)}), ("a tracklet of one camera", {5: (0,), 6: (1,)}),
-           ("on an arc", {7: (0, 1), 8: (0, 1)}), ("flying, no place", {3: (0,), 4: (1,)}))     # name, {how: the cameras whose box counts}
+           ("on an arc", {7: (0, 1), 8: (0, 1)}), ("filled between two places", {10: (0, 1)}),
+           ("flying, no place", {3: (0,), 4: (1,)}))                         # name, {how: the cameras whose box counts}
 HEIGHTS = ((-1.0, HIGH, f"on the floor (under {HIGH} m)"), (HIGH, 1.0, f"{HIGH}-1 m"), (1.0, 9.0, "over 1 m"))
 
 
@@ -239,13 +246,28 @@ def islands(t: np.ndarray, X: np.ndarray) -> np.ndarray:
         drop[min(found, key=len)] = True
 
 
+def between(t: np.ndarray, X: np.ndarray, least: float = BETWEEN_S) -> tuple[np.ndarray, np.ndarray]:
+    """(which frames get a place (n,), the places X (n, 3) with them filled): the frames without a place in a gap
+    of at most `least` s between two places, straight between the two. A gap whose ends no ball joins (islands'
+    rule: over FAR m at more than FAST m/s) stays."""
+    out, fill = X.copy(), np.zeros(len(t), bool)
+    k = np.flatnonzero(np.isfinite(X[:, 0]))
+    for a, b in zip(k[:-1], k[1:]):
+        d, dt = np.linalg.norm(X[b, :2] - X[a, :2]), t[b] - t[a]
+        if b - a > 1 and dt <= least and not (d > FAR and d > FAST * dt):
+            w = ((t[a + 1:b] - t[a]) / dt)[:, None]
+            out[a + 1:b], fill[a + 1:b] = X[a] * (1 - w) + X[b] * w, True
+    return fill, out
+
+
 def joined(t2: np.ndarray, chain: dict, one: dict, shift: float, more: dict | None = None, cams: dict | None = None) -> dict:
     """The path on cam2's frames: the chain's place, else cam2's own, else cam1's. one: {cam: (t, xyz, big)} the
     followed ball, more: the same of tracklets (used where there is no followed ball). cams: {cam: (centre, focal
     length)} - with it the flights at the chain's ends are looked for (arcs()).
     how: 0 both cameras, 1 / 2 cam1 / cam2 alone, 3 / 4 the same and flying (no place), 5 / 6 a tracklet of
-    cam1 / cam2 alone, 7 / 8 on the arc of a flight / of a bounce, 9 an island (no place), -1 not seen.
-    With cams the places far outside the lines and the islands are taken away too."""
+    cam1 / cam2 alone, 7 / 8 on the arc of a flight / of a bounce, 9 an island (no place), 10 filled between two
+    places, -1 not seen. With cams the places far outside the lines and the islands are taken away too, and
+    then the short gaps are filled (between())."""
     n = len(t2)
     xyz, how, big, when = np.full((n, 3), np.nan), np.full(n, -1), np.zeros(n, bool), t2.copy()
     sources = [(more[c], code, dt) for c, code, dt in (("cam1", 5, shift), ("cam2", 6, 0.0))] if more else []
@@ -275,6 +297,8 @@ def joined(t2: np.ndarray, chain: dict, one: dict, shift: float, more: dict | No
         k = np.flatnonzero(np.isfinite(xyz[:, 0]))
         k = k[islands(t2[k], xyz[k])]
         how[k], xyz[k], count["islands"] = 9, np.nan, len(k)
+        fill, xyz = between(t2, xyz)
+        how[fill], big[fill], count["between"] = 10, False, int(fill.sum())
     return {"xyz": xyz, "how": how, "big": big, "arcs": count}
 
 
@@ -362,7 +386,8 @@ def main():
     n = P["arcs"]
     print(f"3  the path: a place in {placed.mean():.1%} of cam2's {len(t2)} frames (both cameras {(how == 0).mean():.0%}, followed in cam1 alone "
           f"{(how == 1).mean():.0%}, in cam2 alone {(how == 2).mean():.0%}, a tracklet of cam1 alone {(how == 5).mean():.0%}, of cam2 alone {(how == 6).mean():.0%}, "
-          f"on the arc of a flight {(how == 7).mean():.1%}, of a bounce {(how == 8).mean():.1%}); seen by one camera while flying, no place: {((how == 3) | (how == 4)).mean():.1%}")
+          f"on the arc of a flight {(how == 7).mean():.1%}, of a bounce {(how == 8).mean():.1%}, filled between two places {(how == 10).mean():.1%}); "
+          f"seen by one camera while flying, no place: {((how == 3) | (how == 4)).mean():.1%}")
     print(f"   flights: {n['ends']} ends of the chain off the floor; {n['tried']} with {flight.SAME[2] + 1} places of the flight and one camera going on; "
           f"a landing found for {n['landed']}, the flight goes to the chain's next place for {n['to the chain']}; {n['bounces']} bounces after them. "
           f"Without them: a place in {flat.mean():.1%}, flying {((P1['how'] == 3) | (P1['how'] == 4)).mean():.1%}")
@@ -374,7 +399,9 @@ def main():
 
     print(f"   taken away again: {n['far outside']} frames of one camera over {TRACK['off_m']:.0f} m outside the lines ({n['far outside'] / len(t2):.1%}), "
           f"{n['islands']} frames of islands ({n['islands'] / len(t2):.1%}); steps no ball makes (over {FAR:.0f} m at over {FAST:.0f} m/s): {jumps(P1)} -> {jumps(P)}")
-    for name, m in (("both cameras only", how == 0), ("with the followed ball", old), ("with the tracklets too", flat), ("with the flights too", placed), ("counting the flying frames as known", how >= 0)):
+    print(f"   filled: {n['between']} frames in gaps of {BETWEEN_S} s or less ({n['between'] / len(t2):.1%})")
+    for name, m in (("both cameras only", how == 0), ("with the followed ball", old), ("with the tracklets too", flat), ("with the flights too", placed & (how != 10)),
+                    ("with the short gaps filled", placed), ("counting the flying frames as known", how >= 0)):
         g = gaps(m, fps)
         print(f"   {name}: without a place {len(g)} stretches, longest {g.max():.1f} s, {g[g > 1].sum() / (len(t2) / fps):.0%} of the time in "
               f"stretches over 1 s, {g[g > 5].sum() / (len(t2) / fps):.0%} over 5 s")
@@ -383,11 +410,11 @@ def main():
     near, h0, h1 = np.diff(k) == 1, how[k[:-1]], how[k[1:]]
     change = near & (h0 != h1) & ((h0 == 0) | (h1 == 0))
     big = P["big"][k[1:]] | P["big"][k[:-1]]
-    track, air = ((h0 >= 5) | (h1 >= 5)) & (h0 < 7) & (h1 < 7), (h0 >= 7) | (h1 >= 7)
+    track, air, filled = ((h0 >= 5) | (h1 >= 5)) & (h0 < 7) & (h1 < 7), (h0 >= 7) | (h1 >= 7), (h0 == 10) | (h1 == 10)
     for name, m in (("both cameras", near & (h0 == 0) & (h1 == 0)), ("one camera", near & (h0 > 0) & (h0 == h1) & (h0 < 7)),
                     ("the source changes (followed)", change & ~track & ~air), ("the source changes (tracklet)", change & track),
-                    ("an arc begins or ends (at one camera's floor place)", near & (h0 != h1) & air & (h0 != 0) & (h1 != 0)),
-                    ("the source changes, the one camera's box is not big", change & ~big)):
+                    ("an arc begins or ends (at one camera's floor place)", near & (h0 != h1) & air & ~filled & (h0 != 0) & (h1 != 0)),
+                    ("the source changes, the one camera's box is not big", change & ~big & ~filled)):
         print(f"   from one frame to the next, {name}: {m.sum()} steps, {np.median(jump[m]):.2f} m (median), 90% within {np.percentile(jump[m], 90):.2f} m, "
               f"over 1.2 m (35 m/s) in {(jump[m] > 1.2).mean():.1%}")
     print("4  the stretches without a place (chain and followed ball only): a candidate that does not stay, in at least one camera")
@@ -407,13 +434,18 @@ def main():
         files, gt = labels.score.load_gt(truth[0])
         parked = labels.score.load_parked(truth[0])
         times = {c: res[n][0] for n, c in enumerate(CAMS)}
-        by = gt_boxes(game.picture_results(files, truth[1], times), times, t2, shift, how, own)
+        seen = own.copy()
+        for k in np.flatnonzero(how == 10):                                  # no box of its own: where each camera would see the place
+            for i, c in enumerate(CAMS):
+                uv = cams[c].pixel(P["xyz"][k], float(t2[k] + (shift if i == 0 else 0.0)))[0]
+                seen[i, k] = (*agree.box_at(uv, float(agree.ball_px(cams[c].C, cams[c].f, P["xyz"][k][None])[0])), 0.0)
+        by = gt_boxes(game.picture_results(files, truth[1], times), times, t2, shift, how, seen)
         print("5  the path's boxes on the ground truth:")
         for name, _ in SOURCES:
             print(agree.line(name, agree.tally(by[name], files, gt, parked)))
-        with_place = {f: b for name, _ in SOURCES[:4] for f, b in by[name].items()}
+        with_place = {f: b for name, _ in SOURCES[:-1] for f, b in by[name].items()}
         print(agree.line("all with a place", agree.tally(with_place, files, gt, parked)))
-        print(agree.line("and the flying ball", agree.tally({**with_place, **by[SOURCES[4][0]]}, files, gt, parked)))
+        print(agree.line("and the flying ball", agree.tally({**with_place, **by[SOURCES[-1][0]]}, files, gt, parked)))
     print("->", out)
 
 

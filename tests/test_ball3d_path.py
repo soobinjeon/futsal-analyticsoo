@@ -138,3 +138,20 @@ def test_a_ground_truth_picture_is_scored_with_the_box_of_the_camera_the_place_i
     assert by["followed in one camera"] == {"cam2_f2": [(40, 0, 48, 8, 0.8)]}
     assert by["flying, no place"] == {"cam1_f3": [(30, 0, 38, 8, 0.9)]}
     assert not by["a tracklet of one camera"] and not by["on an arc"]
+
+
+def test_a_gap_of_a_few_frames_is_filled_straight_between_and_a_longer_one_is_not():
+    """30 frames a second, the ball rolls along x at 3 m/s. Three frames without a place (0.13 s from place to
+    place) are filled on the line; twelve (0.43 s) are not; and a short gap whose ends no ball joins (20 m in
+    0.1 s) stays empty."""
+    t = np.arange(60) / 30.0
+    X = np.stack([3.0 * t, np.full(60, 5.0), np.full(60, 0.1)], axis=1)
+    true = X.copy()
+    X[10:13], X[30:42] = np.nan, np.nan
+    fill, out = path.between(t, X)
+    assert fill[10:13].all() and fill.sum() == 3
+    assert np.allclose(out[10:13], true[10:13]) and np.isnan(out[30:42]).all()
+    X[50:] += (20.0, 0.0, 0.0)                                      # another thing, far away
+    X[48:50] = np.nan
+    fill, out = path.between(t, X)
+    assert not fill[48:50].any() and np.isnan(out[48:50]).all()
