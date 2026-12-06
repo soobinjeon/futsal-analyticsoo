@@ -203,6 +203,26 @@ def own_boxes(t2: np.ndarray, chain: dict, seen: dict, shift: float) -> np.ndarr
     return out
 
 
+def hidden(at: dict, times: dict, t2: np.ndarray, shift: float, how: np.ndarray, own: np.ndarray, gt: dict, parked: dict) -> tuple[list, list]:
+    """Of the both-camera boxes on pictures whose ground truth has no ball: (all of them, those where the pair's box
+    in the other camera is on the ball of the other camera's picture). A pair places one thing; where the other
+    picture's truth says that thing is the ball, the box here is on the ball too, hidden in this picture (behind a
+    leg, mostly): the count calls it false, the place is right. The two cameras' pictures of one name are up to
+    0.08 s apart (the clips were cut at a fixed rate), so this finds the ball that hardly moves: the one at a foot."""
+    none, there = [], []
+    for f, i in sorted(at.items()):
+        n = CAMS.index(f.split("_")[0])
+        t = times[CAMS[n]][i] - (shift if n == 0 else 0.0)
+        k = int(np.argmin(np.abs(t2 - t)))
+        if f in gt or abs(t2[k] - t) >= 0.02 or how[k] != 0 or not labels.score.drop_parked({f: [tuple(own[n, k])]}, parked)[f]:
+            continue
+        none.append(f)
+        o = CAMS[1 - n] + f[len(CAMS[n]):]
+        if o in gt and o in at and labels.score.iou(own[1 - n, k], gt[o]) >= labels.score.IOU:
+            there.append(f)
+    return none, there
+
+
 def gt_boxes(at: dict, times: dict, t2: np.ndarray, shift: float, how: np.ndarray, own: np.ndarray) -> dict:
     """{source: {picture: [box]}} of the path's boxes on the ground-truth pictures. at: {picture: its camera's
     result} (game.picture_results), times: {camera: its results' times}; how (n,) and own (2, n, 5) per cam2 frame.
@@ -443,6 +463,9 @@ def main():
         print("5  the path's boxes on the ground truth:")
         for name, _ in SOURCES:
             print(agree.line(name, agree.tally(by[name], files, gt, parked)))
+        none, there = hidden(game.picture_results(files, truth[1], times), times, t2, shift, how, own, gt, parked)
+        print(f"   both cameras, on a picture without a ball in the ground truth: {len(none)} boxes; at {len(there)} of them the other "
+              f"camera's picture has its ball on the pair's box there (the ball, hidden in this picture)" + (": " + " ".join(f[:11] for f in there) if there else ""))
         with_place = {f: b for name, _ in SOURCES[:-1] for f, b in by[name].items()}
         print(agree.line("all with a place", agree.tally(with_place, files, gt, parked)))
         print(agree.line("and the flying ball", agree.tally({**with_place, **by[SOURCES[-1][0]]}, files, gt, parked)))
