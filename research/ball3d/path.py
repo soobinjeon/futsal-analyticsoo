@@ -12,15 +12,21 @@ CHAIN.npz is game.py's, LABELS.npz labels.py's (with the ball followed in one ca
 2  One camera's candidates joined on their own, without the chain (tracklets): how many there are, and whether
    they are the chain's ball in the frames where the chain has it.
 3  The path: the chain's place, and where it has none the followed ball of one camera (labels.py), and where that
-   has none a tracklet of one camera, placed by "floor" - but not within AIR_S of an end of the chain at which the
-   ball was HIGH or more off the floor: a ball in the air is metres from its floor place, and those frames have no
-   place ("flying"). How much of the time has a place then, and how far the place jumps where the source changes.
+   has none a tracklet of one camera, placed by "floor". A ball in the air is metres from its floor place, so at
+   an end of the chain at which the ball was HIGH or more off the floor (arcs()):
+     - the frame at which the one camera sees the ball come down is looked for (flight.landing: the arc from the
+       chain's last place to a floor contact is known without anything to choose, and the camera's rays between
+       must pass it). The frames up to it are put on that arc, the frames after it stay on the floor, or go on
+       the arc of a bounce (flight.bounces);
+     - where no landing is found, the one camera's frames within AIR_S of that end have no place ("flying").
+   How much of the time has a place then, and how far the place jumps where the source changes.
 
 4  What there is in the stretches that have no place without the tracklets: candidates in one camera or none.
 
 OUT.npz, one row per cam2 frame in which the ball is seen: frame, t, xyz (NaN: flying), how (0 both cameras, 1 cam1
-alone, 2 cam2 alone, 3 / 4 cam1 / cam2 alone and flying, 5 / 6 a tracklet of cam1 / cam2 alone), big (one camera
-alone and its box is BIG times a floor ball's).
+alone, 2 cam2 alone, 3 / 4 cam1 / cam2 alone and flying, 5 / 6 a tracklet of cam1 / cam2 alone, 7 on the arc
+between the chain's end and a landing, 8 on the arc of a bounce), big (one camera alone and its box is BIG times
+a floor ball's).
 """
 import sys
 from pathlib import Path
@@ -29,6 +35,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agree  # noqa: E402
+import flight  # noqa: E402
 import game  # noqa: E402
 import labels  # noqa: E402
 
@@ -111,13 +118,61 @@ def off_court(p: np.ndarray) -> bool:
     return bool((q < -TRACK["off_m"]).any() or (q > np.array(COURT) + TRACK["off_m"]).any())
 
 
-def joined(t2: np.ndarray, chain: dict, one: dict, shift: float, more: dict | None = None) -> dict:
+def arcs(t2: np.ndarray, chain: dict, xyz: np.ndarray, how: np.ndarray, when: np.ndarray, cams: dict) -> tuple[np.ndarray, dict]:
+    """The flights at the chain's ends that are off the floor, written into xyz and how (7 on the arc from the
+    chain's end to the landing, 8 on the arc of a bounce after it). when: the moment (cam2's clock) of the one
+    camera's frame behind each row, cams: {camera: (centre, focal length)}.
+    -> (the chain's rows whose flight is known (n,), counts)."""
+    kc, X = chain["frame"], chain["xyz"]
+    known, count = np.zeros(len(kc), bool), {"ends": 0, "tried": 0, "landed": 0, "to the chain": 0, "bounces": 0}
+    C, f = np.array([cams[c][0] for c in CAMS]), np.array([cams[c][1] for c in CAMS])
+    for j in np.flatnonzero(X[:, 2] >= HIGH):
+        for step in (1, -1):
+            o = j + step
+            there = 0 <= o < len(kc)
+            if (there and kc[o] == kc[j] + step) or known[j]:
+                continue                                                     # not an end, or known from the other side
+            count["ends"] += 1
+            stop = kc[o] if there else (len(t2) if step == 1 else -1)
+            g = np.arange(kc[j] + step, stop, step)
+            g = g[np.abs(t2[g] - t2[kc[j]]) <= flight.MAX_AIR]
+            if len(g) and (how[g] >= 7).any():
+                g = g[:np.argmax(how[g] >= 7)]                               # up to the arc found from the other end
+            g = g[how[g] > 0]
+            a = flight.same_flight(kc, X[:, 2], j, step)
+            if len(a) < flight.SAME[2] or not len(g):
+                continue
+            count["tried"] += 1
+            cam = (how[g] - 1) % 2
+            F, tr = xyz[g].copy(), when[g]
+            last = (t2[kc[o]], X[o]) if there and not known[o] and abs(t2[kc[o]] - t2[kc[j]]) <= flight.MAX_AIR else None
+            b, _ = flight.landing(t2[kc[j]], X[j], t2[kc[a]], X[a], tr, F, C[cam], f[cam], last)
+            if b is None:
+                continue
+            known[j] = True
+            t1, P1, end = (tr[b], F[b], g[b]) if b < len(g) else (*last, stop)
+            fill = np.arange(kc[j] + step, end, step)
+            xyz[fill], how[fill] = flight.arc(X[j], t2[kc[j]], P1, t1, t2[fill]), 7
+            if b == len(g):
+                known[o] = True
+                count["to the chain"] += 1
+                continue
+            count["landed"] += 1
+            for b0, b1 in flight.bounces(tr, F, C[cam], f[cam], b, flight.top(X[j], t2[kc[j]], P1, t1)) if step == 1 else []:
+                fill = np.arange(g[b0] + 1, g[b1])
+                xyz[fill], how[fill] = flight.arc(F[b0], tr[b0], F[b1], tr[b1], t2[fill]), 8
+                count["bounces"] += 1
+    return known, count
+
+
+def joined(t2: np.ndarray, chain: dict, one: dict, shift: float, more: dict | None = None, cams: dict | None = None) -> dict:
     """The path on cam2's frames: the chain's place, else cam2's own, else cam1's. one: {cam: (t, xyz, big)} the
-    followed ball, more: the same of tracklets (used where there is no followed ball).
+    followed ball, more: the same of tracklets (used where there is no followed ball). cams: {cam: (centre, focal
+    length)} - with it the flights at the chain's ends are looked for (arcs()).
     how: 0 both cameras, 1 / 2 cam1 / cam2 alone, 3 / 4 the same and flying (no place), 5 / 6 a tracklet of
-    cam1 / cam2 alone, -1 not seen."""
+    cam1 / cam2 alone, 7 / 8 on the arc of a flight / of a bounce, -1 not seen."""
     n = len(t2)
-    xyz, how, big = np.full((n, 3), np.nan), np.full(n, -1), np.zeros(n, bool)
+    xyz, how, big, when = np.full((n, 3), np.nan), np.full(n, -1), np.zeros(n, bool), t2.copy()
     sources = [(more[c], code, dt) for c, code, dt in (("cam1", 5, shift), ("cam2", 6, 0.0))] if more else []
     for (t, X, b), code, dt in sources + [(one[c], code, dt) for c, code, dt in (("cam1", 1, shift), ("cam2", 2, 0.0))]:
         if not len(t):                                                       # written last wins: cam2 is the clock
@@ -125,19 +180,20 @@ def joined(t2: np.ndarray, chain: dict, one: dict, shift: float, more: dict | No
         k = np.clip(np.searchsorted(t2, t - dt), 1, n - 1)
         k = np.where(np.abs(t2[k - 1] - (t - dt)) < np.abs(t2[k] - (t - dt)), k - 1, k)
         ok = np.abs(t2[k] - (t - dt)) <= 0.02
-        xyz[k[ok]], how[k[ok]], big[k[ok]] = X[ok], code, b[ok]
+        xyz[k[ok]], how[k[ok]], big[k[ok]], when[k[ok]] = X[ok], code, b[ok], (t - dt)[ok]
     kc = chain["frame"]
-    xyz[kc], how[kc], big[kc] = chain["xyz"], 0, False
-    k = np.flatnonzero(how > 0)                                              # one camera: is the chain's nearest end in the air?
+    xyz[kc], how[kc], big[kc], when[kc] = chain["xyz"], 0, False, t2[kc]
+    known, count = arcs(t2, chain, xyz, how, when, cams) if cams and len(kc) else (np.zeros(len(kc), bool), {})
+    k = np.flatnonzero((how > 0) & (how < 7))                                # one camera: is the chain's nearest end in the air?
     if len(k) and len(kc):
-        after = np.clip(np.searchsorted(kc, k), 0, len(kc) - 1)
-        before = np.clip(after - 1, 0, len(kc) - 1)
+        at = np.searchsorted(kc, k)
+        after, before = np.clip(at, 0, len(kc) - 1), np.clip(at - 1, 0, len(kc) - 1)
         fly = np.zeros(len(k), bool)
         for j in (before, after):
-            fly |= (np.abs(t2[kc[j]] - t2[k]) <= AIR_S) & (chain["xyz"][j, 2] >= HIGH)
-        how[k[fly]] = np.where(how[k[fly]] % 2 == 1, 3, 4)
+            fly |= (np.abs(t2[kc[j]] - t2[k]) <= AIR_S) & (chain["xyz"][j, 2] >= HIGH) & ~known[j]
+        how[k[fly]] = np.where((how[k[fly]] - 1) % 2 == 0, 3, 4)
         xyz[k[fly]] = np.nan
-    return {"xyz": xyz, "how": how, "big": big}
+    return {"xyz": xyz, "how": how, "big": big, "arcs": count}
 
 
 def gaps(has: np.ndarray, fps: float) -> np.ndarray:
@@ -210,14 +266,20 @@ def main():
         ok = np.isfinite(floor[:, 0]) & ~off[own]
         more[c] = (times[r][ok], floor[ok], wide[ok] > BIG)
 
-    P0, P = joined(t2, chain, one, shift), joined(t2, chain, one, shift, more)
+    lens = {c: (cams[c].C, cams[c].f) for c in CAMS}
+    P0, P1, P = joined(t2, chain, one, shift), joined(t2, chain, one, shift, more), joined(t2, chain, one, shift, more, lens)
     how = P["how"]
     placed = (how >= 0) & (how != 3) & (how != 4)
     old = (P0["how"] >= 0) & (P0["how"] <= 2)
-    print(f"3  the path: a place in {placed.mean():.0%} of cam2's {len(t2)} frames (both cameras {(how == 0).mean():.0%}, followed in cam1 alone "
-          f"{(how == 1).mean():.0%}, in cam2 alone {(how == 2).mean():.0%}, a tracklet of cam1 alone {(how == 5).mean():.0%}, of cam2 alone {(how == 6).mean():.0%}); "
-          f"seen by one camera while flying, no place: {((how == 3) | (how == 4)).mean():.1%}")
-    for name, m in (("both cameras only", how == 0), ("with the followed ball", old), ("with the tracklets too", placed), ("counting the flying frames as known", how >= 0)):
+    flat = (P1["how"] >= 0) & (P1["how"] != 3) & (P1["how"] != 4)
+    n = P["arcs"]
+    print(f"3  the path: a place in {placed.mean():.1%} of cam2's {len(t2)} frames (both cameras {(how == 0).mean():.0%}, followed in cam1 alone "
+          f"{(how == 1).mean():.0%}, in cam2 alone {(how == 2).mean():.0%}, a tracklet of cam1 alone {(how == 5).mean():.0%}, of cam2 alone {(how == 6).mean():.0%}, "
+          f"on the arc of a flight {(how == 7).mean():.1%}, of a bounce {(how == 8).mean():.1%}); seen by one camera while flying, no place: {((how == 3) | (how == 4)).mean():.1%}")
+    print(f"   flights: {n['ends']} ends of the chain off the floor; {n['tried']} with {flight.SAME[2] + 1} places of the flight and one camera going on; "
+          f"a landing found for {n['landed']}, the flight goes to the chain's next place for {n['to the chain']}; {n['bounces']} bounces after them. "
+          f"Without them: a place in {flat.mean():.1%}, flying {((P1['how'] == 3) | (P1['how'] == 4)).mean():.1%}")
+    for name, m in (("both cameras only", how == 0), ("with the followed ball", old), ("with the tracklets too", flat), ("with the flights too", placed), ("counting the flying frames as known", how >= 0)):
         g = gaps(m, fps)
         print(f"   {name}: without a place {len(g)} stretches, longest {g.max():.1f} s, {g[g > 1].sum() / (len(t2) / fps):.0%} of the time in "
               f"stretches over 1 s, {g[g > 5].sum() / (len(t2) / fps):.0%} over 5 s")
@@ -226,9 +288,10 @@ def main():
     near, h0, h1 = np.diff(k) == 1, how[k[:-1]], how[k[1:]]
     change = near & (h0 != h1) & ((h0 == 0) | (h1 == 0))
     big = P["big"][k[1:]] | P["big"][k[:-1]]
-    track = (h0 >= 5) | (h1 >= 5)
-    for name, m in (("both cameras", near & (h0 == 0) & (h1 == 0)), ("one camera", near & (h0 > 0) & (h0 == h1)),
-                    ("the source changes (followed)", change & ~track), ("the source changes (tracklet)", change & track),
+    track, air = ((h0 >= 5) | (h1 >= 5)) & (h0 < 7) & (h1 < 7), (h0 >= 7) | (h1 >= 7)
+    for name, m in (("both cameras", near & (h0 == 0) & (h1 == 0)), ("one camera", near & (h0 > 0) & (h0 == h1) & (h0 < 7)),
+                    ("the source changes (followed)", change & ~track & ~air), ("the source changes (tracklet)", change & track),
+                    ("an arc begins or ends (at one camera's floor place)", near & (h0 != h1) & air & (h0 != 0) & (h1 != 0)),
                     ("the source changes, the one camera's box is not big", change & ~big)):
         print(f"   from one frame to the next, {name}: {m.sum()} steps, {np.median(jump[m]):.2f} m (median), 90% within {np.percentile(jump[m], 90):.2f} m, "
               f"over 1.2 m (35 m/s) in {(jump[m] > 1.2).mean():.1%}")
@@ -241,7 +304,7 @@ def main():
         if g.any():
             idx = np.concatenate([np.arange(x, y) for x, y in zip(first[g], after[g])])
             print(f"   {lo}-{hi if hi < 1e8 else ''} s: {g.sum()} stretches, {len(idx) / len(t2):.1%} of the time; a candidate of {low} or more in {(best[idx] >= low).mean():.0%}, "
-                  f"of 0.5 or more in {(best[idx] >= 0.5).mean():.0%}; a tracklet's place in {placed[idx].mean():.0%}")
+                  f"of 0.5 or more in {(best[idx] >= 0.5).mean():.0%}; a tracklet's place in {flat[idx].mean():.0%}")
     k = np.flatnonzero(how >= 0)
     np.savez_compressed(out, frame=k, t=t2[k], xyz=P["xyz"][k], how=how[k], big=P["big"][k])
     print("->", out)

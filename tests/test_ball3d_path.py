@@ -86,3 +86,24 @@ def test_a_tracklet_gives_a_place_only_where_nothing_better_has_one():
     assert (P["how"][:30] == 0).all() and (P["how"][30:40] == 2).all() and (P["how"][40:70] == 6).all() and (P["how"][70:] == -1).all()
     assert np.allclose(P["xyz"][25, 1], 0) and np.allclose(P["xyz"][35, 1], 1) and np.allclose(P["xyz"][50, 1], 2)
     assert (path.joined(t2, chain, one, 0.0)["how"][40:] == -1).all()
+
+
+def test_frames_between_a_flying_end_of_the_chain_and_the_landing_are_put_on_the_arc():
+    R, n = path.agree.BALL_R, 90
+    t2 = np.arange(n) / 30.0
+    P = np.column_stack([3 + 6 * t2, 8 + 1.5 * t2, np.full(n, R)])
+    air = (t2 >= t2[20]) & (t2 <= t2[44])                            # kicked at frame 20, down at frame 44
+    P[air, 2] = R + 0.5 * 9.81 * (t2[air] - t2[20]) * (t2[44] - t2[air])
+    C = np.array([10.0, -6.0, 5.0])
+    frames = np.arange(30)                                           # both cameras see it until 0.3 s into the flight
+    chain = {"frame": frames, "xyz": P[frames]}
+    alone = np.arange(30, n)
+    seen = C + (P[alone] - C) * ((C[2] - R) / (C[2] - P[alone, 2]))[:, None]
+    one = {"cam1": (np.zeros(0), np.zeros((0, 3)), np.zeros(0, bool)), "cam2": (t2[alone], seen, np.zeros(len(alone), bool))}
+    cams = {"cam1": (C, 1400.0), "cam2": (C, 1400.0)}
+    got = path.joined(t2, chain, one, 0.0, cams=cams)
+    assert (got["how"][30:44] == 7).all() and np.allclose(got["xyz"][30:44], P[30:44], atol=1e-6)
+    assert (got["how"][44:] == 2).all() and np.allclose(got["xyz"][44:], P[44:], atol=1e-6)
+    assert got["arcs"]["landed"] == 1
+    flat = path.joined(t2, chain, one, 0.0)                          # without the flights: no place for a second
+    assert (flat["how"][30:60] == 4).all() and (flat["how"][60:] == 2).all()
