@@ -107,3 +107,16 @@ def test_frames_between_a_flying_end_of_the_chain_and_the_landing_are_put_on_the
     assert got["arcs"]["landed"] == 1
     flat = path.joined(t2, chain, one, 0.0)                          # without the flights: no place for a second
     assert (flat["how"][30:60] == 4).all() and (flat["how"][60:] == 2).all()
+
+
+def test_an_island_is_taken_out_and_what_it_cut_off_stays():
+    t = np.arange(300) / 30.0
+    X = np.column_stack([5 + 0.1 * np.arange(300), np.full(300, 10.0), np.full(300, 0.11)])       # a ball rolling at 3 m/s
+    X[100:106, :2] = [35.0, 2.0]                                     # six frames at another ball, 20 m away
+    X[200:290, 1] += 12.0                                            # three seconds somewhere else: under ISLAND_S
+    got = path.islands(t, X)
+    assert got[100:106].all() and got[200:290].all() and got.sum() == 96
+    X[200:, 1] = 22.0                                                # the path does not come back: not an island
+    got = path.islands(t, X)
+    assert got[100:106].all() and got.sum() == 6
+    assert (path.outside(np.array([[5.0, 5.0], [-2.0, 5.0], [41.0, 23.5]])) == [0.0, 2.0, 3.5]).all()
