@@ -44,6 +44,7 @@ python -m training.ball.seq.train  CROPS_DIR OUT_DIR [--epochs 20]
 python -m training.ball.seq.mine   MODEL.pt VIDEO LABELS.npz cam1 CROPS_DIR   # 모델이 화면 전체에서 틀리는 곳을 조각으로 더함
 python -m training.ball.seq.score  MODEL.pt GT_DIR CACHE_DIR                  # 11/03 정답의 영상 프레임에서 채점
 python -m training.ball.seq.detect MODEL.pt VIDEO OUT.csv                     # 영상 전체의 후보 (futsal.ball.detect와 같은 CSV)
+python -m training.ball.seq.halfstep OLD.csv OUT.csv                         # v6까지의 60 fps 영상 후보를 제 프레임으로 (docs/ball-3d.md 12절)
 ```
 
 - 지금의 모델은 6차(`ball_seq` = ball_seq_v6): 틀린 곳 더하기(`mine.py`), 놓은 박스를 공으로(`--placed ball`), 한 카메라만 보는 공(`crops.py --followed`)을 넣고, 가만히 있는 후보(예비공·가로등)가 낀 쌍을 뺀 사슬의 라벨로 학습한 것. 11/03 한 카메라, 문턱 0.5에서 P 0.823 / R 0.905(옛 모델 P 0.821 / R 0.817).

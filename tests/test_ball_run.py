@@ -1,6 +1,7 @@
 """analyze --ball-model: the ball chain on each whole video (futsal.ball.run)."""
 import csv
-import os
+import json
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -12,19 +13,35 @@ from futsal.ball import run as ball_run
 
 
 def test_retime_uses_the_frame_ultralytics_read():
-    """His t = i * stride / fps; Ultralytics' vid_stride keeps frame i * s + s - 1, whose own timestamp counts. A
-    variable frame rate (here frames 0.04 s apart after frame 4) makes the index time drift; the timestamp does not."""
+    """His t = i * stride / fps; Ultralytics' vid_stride keeps frame i * s, whose own timestamp counts. A variable
+    frame rate (here frames 0.04 s apart after frame 4) makes the index time drift; the timestamp does not."""
     pts = np.array([0.0, 1, 2, 3, 4, 4.04, 4.08, 4.12, 4.16, 4.2]) / 1.0
     fps, s = 25.0, 2
     t = np.array([0, 1, 2, 3, 4]) * s / fps                      # results 0..4
-    assert np.allclose(ball_run.retime(t, fps, s, pts), pts[[1, 3, 5, 7, 9]])
+    assert np.allclose(ball_run.retime(t, fps, s, pts), pts[[0, 2, 4, 6, 8]])
     assert ball_run.stride_for(60.02) == 2 and ball_run.stride_for(30.0) == 1
+
+
+def test_the_installed_ultralytics_reads_the_frames_retime_takes_it_to_read(tmp_path):
+    """Which frames vid_stride keeps is Ultralytics' own business: the installed one keeps 0, stride, 2 * stride, ...
+    retime, research/ball3d and training/ball/seq count on that (they took it for stride - 1, 2 * stride - 1, ...
+    until 2026-12-06): a ball at 10 m/s is 17 cm further one frame of a 60 fps video later."""
+    loaders = pytest.importorskip("ultralytics.data.loaders")
+    path = str(tmp_path / "count.mp4")
+    vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 30.0, (64, 64))
+    for i in range(12):
+        vw.write(np.full((64, 64, 3), 20 * i, np.uint8))             # the picture's grey is the frame's number
+    vw.release()
+    for stride in (1, 2, 3):
+        read = [int(round(float(np.mean(ims[0])) / 20)) for _, ims, _ in loaders.LoadImagesAndVideos(path, vid_stride=stride)]
+        assert read == list(range(0, 12, stride))
 
 
 def test_chain_runs_once_per_video_and_is_re_timed(tmp_path, monkeypatch):
     """Stand-ins for the four steps (same arguments, same CSV columns): detection at 1280 and 1920, merge, the static
     filter for cam2 only, the Kalman track; the track comes back on frame timestamps; a second call reads the cache
-    and runs nothing; a change in a step's code runs the chain again."""
+    and runs nothing; a cache from before retime took the right frame is re-timed without running a step; a change
+    in a step's code runs the chain again."""
     ran = []
 
     def fake_detect(video, out, offset_s=0.0, stride=1, imgsz=1280, weights="ball", **kw):
@@ -69,6 +86,14 @@ def test_chain_runs_once_per_video_and_is_re_timed(tmp_path, monkeypatch):
     ran.clear()
     assert ball_run.ball_track_csv(video, "cam2", str(model), str(tmp_path / "out")) == out
     assert ran == []                                             # cached: nothing ran
+    meta = Path(out).parent / "meta.json"
+    old = json.loads(meta.read_text(encoding="utf-8"))
+    meta.write_text(json.dumps({k: v for k, v in old.items() if k != "retime"}), encoding="utf-8")
+    Path(out).write_text("t\n", encoding="utf-8")                # a cache from before retime took the right frame
+    assert ball_run.ball_track_csv(video, "cam2", str(model), str(tmp_path / "out")) == out
+    with open(out, newline="") as f:
+        assert np.allclose([float(r["t"]) for r in csv.DictReader(f)], pts[:5], atol=1e-4)
+    assert ran == [] and json.loads(meta.read_text(encoding="utf-8")) == old     # re-timed only: no step ran
     monkeypatch.setattr(ball_run, "STEPS", ball_run.STEPS[:-1] + (ball_run,))     # a step's code changed
     ball_run.ball_track_csv(video, "cam2", str(model), str(tmp_path / "out"))
     assert ("kalman",) in ran
