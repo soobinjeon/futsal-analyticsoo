@@ -15,8 +15,10 @@ For every stretch of each camera's calibration (calib_cam<N>.json's segments, on
   as it is   the distance at which the two rays pass (median)
   pushed     the push (dx, dy) px of this camera's picture under its court that makes them pass nearest (a grid of
              STEP px within REACH), and the distance then
-  "look"     when a push of PUSH px or more brings the distance under HALF of what it is: this stretch of this
-             camera, or the other camera at that time, has its court beside where it is.
+  "look"     when the distance is FINE_M or more and a push of PUSH px or more brings it under HALF of that: this
+             stretch of this camera, or the other camera at that time, has its court beside where it is. (Under
+             FINE_M a push still lowers the distance, on every recording: it then fits the cameras' centres and
+             the lens, not a court that slid.)
 Which camera it is the table does not say by itself: a push of either one brings the rays together. The stretches
 do: the distance jumps where one camera's stretch ends and the other's goes on (12/3, 2697 s of cam2: 3.9 cm before,
 15 cm after, cam1 one stretch throughout and its background unmoved). --every S cuts long stretches into parts of
@@ -27,7 +29,8 @@ stretch over the camera's turn (12/3 cam2: 15 cm -> 3 cm), or a new anchor (line
 
 The chain was made with these calibrations: pairs whose rays pass further than game.py's --meet (0.5 m) are not in
 it. A stretch that is far off has few rows, or none (under --min: no line); a chain made with a larger --meet shows
-it. The balls are mostly on the floor, so a wrong camera centre hardly shows here (5 % of it), only a wrong court.
+it. A camera thought to stand at another height than it does spoils this check (12/1: every stretch asked for a
+push): run centres.py first, which measures the heights from the same balls.
 """
 import sys
 
@@ -37,7 +40,7 @@ import agree
 import game
 
 REACH, STEP = (24.0, 10.0), 2.0      # px either way in x and y, and how fine
-PUSH, HALF = 6.0, 0.5
+PUSH, HALF, FINE_M = 6.0, 0.5, 0.06
 
 
 def stretches(cam, every: float | None = None) -> list:
@@ -105,7 +108,7 @@ def check(cams: dict, t, u1, u2, shift: float, least: int = 150, every: float | 
                 continue
             now = float(np.nanmedian(misses(cams, t[k], u1[k], u2[k], shift)))
             dx, dy, m = best_push(cams, t[k], u1[k], u2[k], shift, which)
-            rows.append((t0, t1, src, len(k), now, dx, dy, m, bool(max(abs(dx), abs(dy)) >= PUSH and m < HALF * now)))
+            rows.append((t0, t1, src, len(k), now, dx, dy, m, bool(now >= FINE_M and max(abs(dx), abs(dy)) >= PUSH and m < HALF * now)))
         out[which] = rows
     return out
 

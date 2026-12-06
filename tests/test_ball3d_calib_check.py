@@ -40,7 +40,7 @@ def scene(shift=0.0):
     t = np.sort(rng.uniform(0, 100, 900))
     X = np.c_[rng.uniform(4, 36, 900), rng.uniform(2, 18, 900), np.full(900, 0.105)]
     cams = {"cam1": Cam([-1.0, -1.0, 2.0], [Cal(shift, 100 + shift)]),
-            "cam2": Cam([41.0, 21.0, 2.1], [Cal(0, 30), Cal(0, 30), Cal(30, 60, (8.0, 0.0)), Cal(60, 80, resolved=False), Cal(80, 100)])}
+            "cam2": Cam([41.0, 21.0, 2.1], [Cal(0, 30), Cal(0, 30), Cal(30, 60, (20.0, 0.0)), Cal(60, 80, resolved=False), Cal(80, 100)])}
     cams["cam2"].starts = np.array([0.0, 15.0, 30.0, 60.0, 80.0])       # the first stretch in two entries (its slow slide)
     return cams, t, cams["cam1"].sees(X), cams["cam2"].sees(X)
 
@@ -57,7 +57,7 @@ def test_the_stretch_whose_court_is_beside_it_is_found():
     table = calib_check.check(cams, t, u1, u2, 0.0, least=50)
     first, off, last = table["cam2"]
     assert first[4] < 0.001 and (first[5], first[6]) == (0.0, 0.0) and not first[8]
-    assert off[4] > 0.02 and (off[5], off[6]) == (-8.0, 0.0) and off[7] < 0.001 and off[8]
+    assert off[4] > 0.06 and (off[5], off[6]) == (-20.0, 0.0) and off[7] < 0.001 and off[8]
     assert last[4] < 0.001 and not last[8]
     whole = table["cam1"][0]                                         # cam1's one stretch holds good and bad times: no push of it mends both
     assert not whole[8]

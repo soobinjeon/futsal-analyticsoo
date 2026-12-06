@@ -37,8 +37,16 @@ GROUPS = {"hip": [11, 12], "knee": [13, 14], "ankle": [15, 16], "heel": [19, 22]
 LIMBS = {"shin": [(13, 15), (14, 16)], "thigh": [(11, 13), (12, 14)]}
 
 
-def centre_from_calibration(cal, wh=(1920, 1080)) -> tuple[np.ndarray, float]:
-    """Camera centre (x, y, z in pitch metres) and focal length (px) from the near-half floor homography."""
+def centre_from_calibration(cal, wh=(1920, 1080), measured: bool = True) -> tuple[np.ndarray, float]:
+    """Camera centre (x, y, z in pitch metres) and focal length (px) from the near-half floor homography.
+    The decomposition takes the lens as free of distortion and the court's size as right; where that fails (12/1:
+    2.5 m for a phone 1.4 m up) the calibration file carries a measured centre ("camera", written by
+    research/ball3d/centres.py from the balls on the floor), which is returned instead unless measured=False."""
+    own = (getattr(cal, "team", None) or {}).get("camera") if measured else None
+    if own:
+        _, f = centre_from_calibration(cal, wh, measured=False)
+        cx, cy = getattr(cal, "centre", (0.0, 0.0))
+        return np.array([own["centre"][0] + cx, own["centre"][1] + cy, own["centre"][2]], float), f
     g = np.array([[x, y] for x in np.arange(0, court.length + 1, 4.0) for y in np.arange(0, court.width + 1, 4.0)])
     g = g[~cal.beyond(g)] if hasattr(cal, "beyond") else g
     G, _ = cv2.findHomography(g, cal.to_image(g))

@@ -3053,5 +3053,18 @@
    ]
   }
  },
- "clicks": "virtual"
+ "clicks": "virtual",
+ "camera": {
+  "centre": [
+   -18.894,
+   9.17,
+   1.82
+  ],
+  "source": "height from the floor balls of both cameras (research/ball3d/centres.py), place from the homography",
+  "homography_height": 2.521,
+  "gap_m": [
+   1.412,
+   0.55
+  ]
+ }
 }
