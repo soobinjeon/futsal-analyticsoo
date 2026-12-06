@@ -12,6 +12,9 @@ it the same way). Only the part of the path inside the tracks' time is looked at
      player   within HOLD m of a player
      rolling  moving at SLOW m/s or more
      lying    slower
+   Read frame by frame the states flicker (a rolling ball crosses a player's HOLD circle for two frames, the
+   height passes HIGH and comes back): a stretch shorter than LEAST s is given to the longer of its two
+   neighbours, the shortest stretch first (settle()). The frame's own reading is kept as `raw`.
 2  Touches. On the floor the ball goes straight between two touches: a line is fitted to the W frames before a
    frame and one to the W frames after it (at least FEW of them placed, on the floor, and within FIT m of the
    line), and where the two velocities differ by DV m/s or more, at the frame where they differ most within
@@ -23,7 +26,8 @@ it the same way). Only the part of the path inside the tracks' time is looked at
    spell to the first touch of the next player's the ball goes from one to the other (a pass or a ball won: the
    tracks have no teams yet).
 
-OUT.npz: names (STATES), frame, t, state (index into names), who (the player's id in `player` frames, else -1), near (m to the
+OUT.npz: names (STATES), frame, t, state (index into names, settled), raw (before settling), who (the player's id
+in `player` frames, else -1; where such a frame has no place, the player of the frame before), near (m to the
 nearest player, inf with none) per frame of cam2 in the tracks' time; touch_frame, touch_t, touch_who (-1: no
 player), touch_dv, touch_xy; spell_who, spell_t0, spell_t1, spell_touches; move_from, move_to, move_t0, move_t1,
 move_m (straight from touch to touch).
@@ -37,6 +41,7 @@ import lost
 
 STATES = ("unseen", "air", "out", "player", "rolling", "lying")
 HIGH, OUT, HOLD, SLOW = 0.3, 0.3, 1.0, 1.0
+LEAST = 0.3
 W, FEW, FIT, DV, APART = 9, 5, 0.15, 3.0, 0.3
 REACH, LATE, KEEP = 1.2, 0.2, 3.0
 COURT = (40.0, 20.0)
@@ -72,6 +77,30 @@ def state(xyz: np.ndarray, flying: np.ndarray, near: np.ndarray, v: np.ndarray) 
     out[has & (outside(np.nan_to_num(xyz[:, :2])) > OUT)] = STATES.index("out")
     out[(has & (z >= HIGH)) | (~has & flying)] = STATES.index("air")
     out[~has & ~flying] = STATES.index("unseen")
+    return out
+
+
+def settle(s: np.ndarray, t: np.ndarray, least: float = LEAST) -> np.ndarray:
+    """The states (n,) at the times t with every stretch shorter than `least` s given to the longer of its two
+    neighbours, the shortest stretch first: what is left are stretches of `least` s or more (or one stretch)."""
+    edge = np.r_[t, 2 * t[-1] - t[-2]]                                  # a frame lasts until the next
+    cut = np.r_[0, np.flatnonzero(np.diff(s)) + 1, len(s)]
+    runs = [[int(s[a]), int(a), int(b)] for a, b in zip(cut[:-1], cut[1:])]      # state, first frame, the frame after the last
+    took = [float(edge[b] - edge[a]) for _, a, b in runs]
+    while len(runs) > 1 and min(took) < least:
+        i = took.index(min(took))
+        j = max((j for j in (i - 1, i + 1) if 0 <= j < len(runs)), key=lambda j: took[j])
+        runs[j][1:] = min(runs[j][1], runs[i][1]), max(runs[j][2], runs[i][2])
+        del runs[i], took[i]
+        k = max(i - 1, 0)
+        if k + 1 < len(runs) and runs[k][0] == runs[k + 1][0]:           # the two sides of what went are one stretch now
+            runs[k][2] = runs[k + 1][2]
+            del runs[k + 1], took[k + 1]
+        for m in {k, min(i, len(runs) - 1), j if j < i else j - 1} & set(range(len(runs))):
+            took[m] = float(edge[runs[m][2]] - edge[runs[m][1]])
+    out = s.copy()
+    for st, a, b in runs:
+        out[a:b] = st
     return out
 
 
@@ -142,13 +171,19 @@ def main():
     near, who = np.full(n, np.inf), np.full(n, -1)
     near[has], w = lost.nearest(P, fps, t[has], xyz[has, :2])
     v = speed(t, xyz[:, :2])
-    s = state(xyz, flying, near, v)
-    who[has] = np.where(s[has] == STATES.index("player"), np.array(ids)[w], -1)
+    raw = state(xyz, flying, near, v)
+    s = settle(raw, t)
+    held = s == STATES.index("player")
+    who[has] = np.where(held[has], np.array(ids)[w], -1)
+    for k in np.flatnonzero(held & ~has):                               # held but not seen: the player of the frame before
+        who[k] = who[k - 1] if k and held[k - 1] else -1
     print(f"{n / 30:.0f} s, {P.shape[1]} players")
-    print("1  the state of every frame:")
+    print(f"1  the state of every frame, as read and with the stretches under {LEAST} s given to a neighbour:")
     for i, name in enumerate(STATES):
-        runs = stretches(s == i)
-        print(f"   {name:8s} {(s == i).mean():6.1%} of the time in {len(runs)} stretches" + (f", {np.median(runs[:, 1] - runs[:, 0]) / 30:.2f} s (median)" if len(runs) else ""))
+        r0, r1 = stretches(raw == i), stretches(s == i)
+        print(f"   {name:8s} {(raw == i).mean():6.1%} of the time in {len(r0)} stretches -> {(s == i).mean():6.1%} in {len(r1)}"
+              + (f", {np.median(r1[:, 1] - r1[:, 0]) / 30:.1f} s (median), longest {(r1[:, 1] - r1[:, 0]).max() / 30:.1f} s" if len(r1) else ""))
+    print(f"   {int((raw != s).sum())} frames ({(raw != s).mean():.1%}) change their state")
     floor = np.where((has & (xyz[:, 2] < HIGH))[:, None], xyz[:, :2], np.nan)
     K = kinks(t, floor)
     T = [(k, dv, *touched(P, fps, float(t[k]), floor[k])) for k, dv, _, _ in K]
@@ -170,7 +205,7 @@ def main():
     took = np.array([x[3] - x[2] for x in mv])
     print(f"   from one player to another: {len(mv)} ({len(mv) / mins:.1f} a minute), {np.median(took):.1f} s and {np.median([x[4] for x in mv]):.1f} m (median); "
           f"within 3 s: {(took <= 3).sum()}")
-    np.savez_compressed(sys.argv[3], names=np.array(STATES), frame=np.arange(n) + k0, t=t, state=s, who=who, near=near,
+    np.savez_compressed(sys.argv[3], names=np.array(STATES), frame=np.arange(n) + k0, t=t, state=s, raw=raw, who=who, near=near,
                         touch_frame=np.array([k + k0 for k, *_ in T]), touch_t=tk, touch_who=np.array([ids[q] if q >= 0 else -1 for q in tw]),
                         touch_dv=np.array([x[1] for x in T]), touch_xy=np.array([floor[k] for k, *_ in T]).reshape(-1, 2),
                         spell_who=np.array([ids[r[0]] for r in runs]), spell_t0=np.array([tk[r[1]] for r in runs]), spell_t1=np.array([tk[r[2]] for r in runs]),

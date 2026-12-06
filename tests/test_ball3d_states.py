@@ -54,3 +54,19 @@ def test_a_touch_needs_a_player_in_reach_and_spells_join_one_players_touches():
     runs, moves = states.spells(t, who)
     assert runs == [(3, 0, 3, 3), (3, 4, 4, 1), (7, 5, 5, 1), (3, 6, 6, 1)]      # 5 s without a touch: a new spell
     assert moves == [(1, 2), (2, 3)]
+
+
+def test_short_stretches_go_to_the_longer_neighbour_the_shortest_first():
+    """30 frames a second, stretches under 0.3 s (9 frames) go: two frames of another state inside a long one
+    vanish; a short one between two different states goes to the longer; short ones in a row go one by one (the
+    shortest first), so what was one state around them is one stretch again; stretches long enough stay."""
+    def run(*parts):
+        s = np.concatenate([np.full(n, v) for v, n in parts])
+        return states.settle(s, np.arange(len(s)) / 30.0).tolist()
+
+    assert run((0, 10), (1, 2), (0, 10)) == [0] * 22
+    assert run((0, 30), (1, 3), (2, 12)) == [0] * 33 + [2] * 12
+    assert run((0, 20), (1, 4), (2, 5), (1, 4), (0, 20)) == [0] * 53
+    assert run((0, 12), (1, 10), (2, 12)) == [0] * 12 + [1] * 10 + [2] * 12
+    assert run((3, 4)) == [3] * 4                                  # one stretch stays, however short
+    assert run((0, 5), (1, 3)) == [0] * 8
