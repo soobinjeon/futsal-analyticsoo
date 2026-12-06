@@ -1,0 +1,33 @@
+{
+ "offset_a_minus_b_s": 147.0636,
+ "method": "audio: futsal.sync.align_segments (1분 구간마다 소리 패턴 맞춤, 중앙값 + 직선)",
+ "hint_s": 144.0,
+ "n_used": 46,
+ "n_windows": 65,
+ "stderr_s": 0.008056673857600906,
+ "drift_ppm": 0.0,
+ "offset_at_cam2_start_s": 147.06362509574038,
+ "warning": null,
+ "cut": "virtual: 사본 파일은 만들지 않음. 보정은 원본 영상으로 했고 court_map.load가 이 표로 사본 시각으로 옮긴다",
+ "videos": {
+  "20261203_172120_sync.mp4": {
+   "source": "20261203_172120.mp4",
+   "source_time_of_output_0_s": 147.0636,
+   "duration_s": 3940.13,
+   "source_frames": 122662,
+   "virtual": true
+  },
+  "20261203_172344_sync.mp4": {
+   "source": "20261203_172344.mp4",
+   "source_time_of_output_0_s": 0.0,
+   "duration_s": 3940.13,
+   "source_frames": 118794,
+   "virtual": true
+  }
+ },
+ "cameras": {
+  "1": "20261203_172120_sync.mp4",
+  "2": "20261203_172344_sync.mp4"
+ },
+ "made_by": "auto_match.py"
+}
