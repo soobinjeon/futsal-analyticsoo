@@ -19,14 +19,20 @@ CHAIN.npz is game.py's, LABELS.npz labels.py's (with the ball followed in one ca
        must pass it). The frames up to it are put on that arc, the frames after it stay on the floor, or go on
        the arc of a bounce (flight.bounces);
      - where no landing is found, the one camera's frames within AIR_S of that end have no place ("flying").
+   Two more things take a place away again:
+     - one camera's floor place more than TRACK["off_m"] outside the lines: a ball in the air seen near the horizon
+       is put tens of metres away (or behind the camera). Those frames are "flying" too;
+     - islands: a stretch shorter than ISLAND_S that no ball reaches from the place before it or leaves to the
+       place after it (over FAR m at more than FAST m/s), while the place after it is reached from the one before.
+       Another ball, or a pair of two other things. No place (how 9).
    How much of the time has a place then, and how far the place jumps where the source changes.
 
 4  What there is in the stretches that have no place without the tracklets: candidates in one camera or none.
 
 OUT.npz, one row per cam2 frame in which the ball is seen: frame, t, xyz (NaN: flying), how (0 both cameras, 1 cam1
 alone, 2 cam2 alone, 3 / 4 cam1 / cam2 alone and flying, 5 / 6 a tracklet of cam1 / cam2 alone, 7 on the arc
-between the chain's end and a landing, 8 on the arc of a bounce), big (one camera alone and its box is BIG times
-a floor ball's).
+between the chain's end and a landing, 8 on the arc of a bounce, 9 an island: no place), big (one camera alone
+and its box is BIG times a floor ball's).
 """
 import sys
 from pathlib import Path
@@ -50,6 +56,8 @@ TRACK = {"gap_s": 0.12,           # a tracklet ends after this long without its 
 GATE, LIKE = labels.FOLLOW["gate"], labels.FOLLOW["like"]
 SAME_PX = 12.0                   # a tracklet's box within this (or half its width) of the chain's box: the same thing
 COURT = (40.0, 20.0)
+FAST, FAR = 35.0, 3.0            # a step of more than FAR m at more than FAST m/s: no ball makes it
+ISLAND_S = 5.0                   # an island is shorter than this
 HEIGHTS = ((-1.0, HIGH, f"on the floor (under {HIGH} m)"), (HIGH, 1.0, f"{HIGH}-1 m"), (1.0, 9.0, "over 1 m"))
 
 
@@ -165,12 +173,39 @@ def arcs(t2: np.ndarray, chain: dict, xyz: np.ndarray, how: np.ndarray, when: np
     return known, count
 
 
+def outside(p: np.ndarray) -> np.ndarray:
+    """How far (m) the floor points (n, 2+) are outside the lines (0 inside)."""
+    return np.maximum.reduce([-p[:, 0], p[:, 0] - COURT[0], -p[:, 1], p[:, 1] - COURT[1], np.zeros(len(p))])
+
+
+def islands(t: np.ndarray, X: np.ndarray) -> np.ndarray:
+    """Which of the places X (n, 3) at the times t are an island (n,): a stretch shorter than ISLAND_S, and with
+    fewer frames than the stretches around it, that is cut off by steps no ball makes on both sides while the
+    place after it is reached from the place before it. The one of fewest frames is taken out first and the rest
+    looked at again: what was cut off by an island is not one itself."""
+    def cannot(i, j):
+        d = np.linalg.norm(X[j, :2] - X[i, :2])
+        return d > FAR and d > FAST * (t[j] - t[i])
+
+    drop = np.zeros(len(t), bool)
+    while True:
+        keep = np.flatnonzero(~drop)
+        step = np.linalg.norm(np.diff(X[keep, :2], axis=0), axis=1)
+        seg = np.split(keep, np.flatnonzero((step > FAR) & (step > FAST * np.diff(t[keep]))) + 1)
+        found = [s for a, s, b in zip(seg[:-2], seg[1:-1], seg[2:])
+                 if t[s[-1]] - t[s[0]] < ISLAND_S and len(s) < len(a) + len(b) and not cannot(a[-1], b[0])]
+        if not found:
+            return drop
+        drop[min(found, key=len)] = True
+
+
 def joined(t2: np.ndarray, chain: dict, one: dict, shift: float, more: dict | None = None, cams: dict | None = None) -> dict:
     """The path on cam2's frames: the chain's place, else cam2's own, else cam1's. one: {cam: (t, xyz, big)} the
     followed ball, more: the same of tracklets (used where there is no followed ball). cams: {cam: (centre, focal
     length)} - with it the flights at the chain's ends are looked for (arcs()).
     how: 0 both cameras, 1 / 2 cam1 / cam2 alone, 3 / 4 the same and flying (no place), 5 / 6 a tracklet of
-    cam1 / cam2 alone, 7 / 8 on the arc of a flight / of a bounce, -1 not seen."""
+    cam1 / cam2 alone, 7 / 8 on the arc of a flight / of a bounce, 9 an island (no place), -1 not seen.
+    With cams the places far outside the lines and the islands are taken away too."""
     n = len(t2)
     xyz, how, big, when = np.full((n, 3), np.nan), np.full(n, -1), np.zeros(n, bool), t2.copy()
     sources = [(more[c], code, dt) for c, code, dt in (("cam1", 5, shift), ("cam2", 6, 0.0))] if more else []
@@ -193,6 +228,13 @@ def joined(t2: np.ndarray, chain: dict, one: dict, shift: float, more: dict | No
             fly |= (np.abs(t2[kc[j]] - t2[k]) <= AIR_S) & (chain["xyz"][j, 2] >= HIGH) & ~known[j]
         how[k[fly]] = np.where((how[k[fly]] - 1) % 2 == 0, 3, 4)
         xyz[k[fly]] = np.nan
+    if cams:
+        k = np.flatnonzero(np.isin(how, (1, 2, 5, 6)))
+        k = k[outside(xyz[k]) > TRACK["off_m"]]
+        how[k], xyz[k], count["far outside"] = np.where((how[k] - 1) % 2 == 0, 3, 4), np.nan, len(k)
+        k = np.flatnonzero(np.isfinite(xyz[:, 0]))
+        k = k[islands(t2[k], xyz[k])]
+        how[k], xyz[k], count["islands"] = 9, np.nan, len(k)
     return {"xyz": xyz, "how": how, "big": big, "arcs": count}
 
 
@@ -269,7 +311,7 @@ def main():
     lens = {c: (cams[c].C, cams[c].f) for c in CAMS}
     P0, P1, P = joined(t2, chain, one, shift), joined(t2, chain, one, shift, more), joined(t2, chain, one, shift, more, lens)
     how = P["how"]
-    placed = (how >= 0) & (how != 3) & (how != 4)
+    placed = np.isfinite(P["xyz"][:, 0])
     old = (P0["how"] >= 0) & (P0["how"] <= 2)
     flat = (P1["how"] >= 0) & (P1["how"] != 3) & (P1["how"] != 4)
     n = P["arcs"]
@@ -279,6 +321,14 @@ def main():
     print(f"   flights: {n['ends']} ends of the chain off the floor; {n['tried']} with {flight.SAME[2] + 1} places of the flight and one camera going on; "
           f"a landing found for {n['landed']}, the flight goes to the chain's next place for {n['to the chain']}; {n['bounces']} bounces after them. "
           f"Without them: a place in {flat.mean():.1%}, flying {((P1['how'] == 3) | (P1['how'] == 4)).mean():.1%}")
+
+    def jumps(Q):
+        k = np.flatnonzero(np.isfinite(Q["xyz"][:, 0]))
+        d = np.linalg.norm(np.diff(Q["xyz"][k, :2], axis=0), axis=1)
+        return int(((d > FAR) & (d > FAST * np.diff(t2[k]))).sum())
+
+    print(f"   taken away again: {n['far outside']} frames of one camera over {TRACK['off_m']:.0f} m outside the lines ({n['far outside'] / len(t2):.1%}), "
+          f"{n['islands']} frames of islands ({n['islands'] / len(t2):.1%}); steps no ball makes (over {FAR:.0f} m at over {FAST:.0f} m/s): {jumps(P1)} -> {jumps(P)}")
     for name, m in (("both cameras only", how == 0), ("with the followed ball", old), ("with the tracklets too", flat), ("with the flights too", placed), ("counting the flying frames as known", how >= 0)):
         g = gaps(m, fps)
         print(f"   {name}: without a place {len(g)} stretches, longest {g.max():.1f} s, {g[g > 1].sum() / (len(t2) / fps):.0%} of the time in "
