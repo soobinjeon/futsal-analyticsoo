@@ -1,13 +1,14 @@
 """Train the multi-frame ball model on crops.py's files (docs/ball-3d.md section 8).
 
     python -m training.ball.seq.train CROPS_DIR OUT_DIR [--epochs 20] [--batch 48] [--lr 2e-3] [--placed ignore|ball]
-                                      [--width 24,48,96,160] [--workers 6] [--seed 0]
+                                      [--width 24,48,96,160] [--workers 6] [--seed 0] [--small 0.75]
 
 Target: 1 at the ball's centre pixel with a Gaussian of a sixth of its size around it (CenterNet's focal loss), the
 log of the size at the centre. "not ball" candidates are plain background; "ignored" boxes take no part; a "placed"
 box (the 3D place says the ball is there, the old model saw none) is ignored or, with --placed ball, a ball.
 Each batch is changed on the GPU: a random CUT x CUT part of the crop, mirrored, the frames in reverse order,
-brightness / colour / blur, and the whole batch resized by 0.75..1.33.
+brightness / colour / blur, and the whole batch resized by 0.75..1.33 (--small: the lower end; 0.5 makes the far,
+small ball of a camera with a wider lens out of the balls there are).
 After every epoch the validation crops are scored: a peak within the ball's size of a labelled ball is a hit, a peak
 elsewhere (not on an ignored or placed box) is false. OUT_DIR/best.pt is the epoch with the best F1 (the threshold
 is stored with it), OUT_DIR/last.pt the last one, OUT_DIR/log.txt the lines printed.
@@ -52,7 +53,7 @@ def pictures(x: torch.Tensor) -> torch.Tensor:
     return x.permute(0, 1, 4, 2, 3).reshape(n, f * 3, h, w).float() / 255.0 - 0.5
 
 
-def changed(x: torch.Tensor, y: torch.Tensor, g: torch.Generator) -> tuple[torch.Tensor, torch.Tensor]:
+def changed(x: torch.Tensor, y: torch.Tensor, g: torch.Generator, small: float = 0.75) -> tuple[torch.Tensor, torch.Tensor]:
     """A training batch: x (n, 3, S, S, 3) uint8 and y (n, ROWS, 5) on the GPU -> pictures (n, 9, m, m), labels."""
     n, size = len(x), x.shape[2]
     dev = x.device
@@ -77,9 +78,10 @@ def changed(x: torch.Tensor, y: torch.Tensor, g: torch.Generator) -> tuple[torch
     soft = rnd(n) < 0.2
     x[soft] = F.avg_pool2d(x[soft], 3, 1, 1)
     x = x.clamp(0, 1) - 0.5
-    m = int(round(CUT * (0.75 + 0.58 * float(rnd(1))) / 8)) * 8
+    m = int(round(CUT * (small + (1.33 - small) * float(rnd(1))) / 8)) * 8
     if m != CUT:
-        x = F.interpolate(x, size=(m, m), mode="bilinear", align_corners=False)
+        x = F.interpolate(x, size=(m, m), mode="bilinear", align_corners=False,
+                          antialias=small < 0.75 and m < CUT)       # halving without it is not what a far ball looks like
         y[:, :, :4] *= m / CUT
     return x.contiguous(memory_format=torch.channels_last), y
 
@@ -156,7 +158,7 @@ def f1(c: list) -> tuple[float, float, float]:
 
 def main():
     a = sys.argv[1:]
-    opt = {"--epochs": 20, "--batch": 48, "--lr": 2e-3, "--placed": "ignore", "--width": "24,48,96,160", "--workers": 6, "--seed": 0}
+    opt = {"--epochs": 20, "--batch": 48, "--lr": 2e-3, "--placed": "ignore", "--width": "24,48,96,160", "--workers": 6, "--seed": 0, "--small": 0.75}
     for k in list(opt):
         if k in a:
             i = a.index(k)
@@ -187,7 +189,7 @@ def main():
     for epoch in range(opt["--epochs"]):
         run = 0.0
         for k, (x, y) in enumerate(loader):
-            x, y = changed(x.to(dev, non_blocking=True), y.to(dev), g)
+            x, y = changed(x.to(dev, non_blocking=True), y.to(dev), g, opt["--small"])
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 out_ = net(x)
             loss = loss_of(out_, y, placed_ball)

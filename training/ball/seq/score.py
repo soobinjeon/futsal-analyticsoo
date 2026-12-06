@@ -68,6 +68,18 @@ def tally(pred: dict, files: list, gt: dict, parked: dict, low: float) -> dict:
     return out
 
 
+WIDTHS = ((0, 10), (10, 14), (14, 20), (20, 1e9))
+
+
+def by_width(pred: dict, gt: dict, low: float) -> list:
+    """[(balls, found)] for the balls under 10, 10-14, 14-20 and 20 or more pixels wide: the far ball is the small one."""
+    out = []
+    for lo, hi in WIDTHS:
+        mine = [f for f, g in gt.items() if lo <= g[2] - g[0] < hi]
+        out.append((len(mine), sum(any(b[4] >= low and score.iou(b, gt[f]) >= score.IOU for b in pred.get(f, [])) for f in mine)))
+    return out
+
+
 def line(t: dict) -> str:
     return "  ".join(f"{c}: P {t[c]['p']:.3f} R {t[c]['r']:.3f} ({t[c]['hit']}/{t[c]['gt']}, false {t[c]['false']})" for c in ("all", *CAMS))
 
@@ -113,8 +125,12 @@ def main():
     for t in THRESHOLDS:
         res[str(t)] = tally(pred, files, gt, parked, t)
         print(f"   conf >= {t:<4}: {line(res[str(t)])}" + ("   <- the model's threshold" if t == stored else ""), flush=True)
+    sizes = {str(t): by_width(pred, gt, t) for t in (0.3, 0.5)}
+    for t, rows in sizes.items():
+        print(f"   conf >= {t:<4}: by the ball's width: " + ", ".join(f"{name} {found}/{n}" for name, (n, found) in zip(
+            ("under 10 px", "10-14 px", "14-20 px", "20 px or more"), rows)), flush=True)
     if out_file:
-        Path(out_file).write_text(json.dumps({"threshold": stored, "by_threshold": res, "pictures": len(files)}, indent=1))
+        Path(out_file).write_text(json.dumps({"threshold": stored, "by_threshold": res, "by_width": sizes, "pictures": len(files)}, indent=1))
 
 
 if __name__ == "__main__":
