@@ -1,6 +1,7 @@
 """The ball's place where only one camera sees it: a first measurement (docs/ball-3d.md section 10).
 
     python research/ball3d/path.py VIDEO1 VIDEO2 CAM1.csv[,..] CAM2.csv[,..] PTS1.npy PTS2.npy CHAIN.npz LABELS.npz OUT.npz [--low 0.03]
+                                   [--gt GT_DIR CLIP_START|FRAMES.json]
 
 CHAIN.npz is game.py's, LABELS.npz labels.py's (with the ball followed in one camera); the other arguments are theirs.
 
@@ -28,6 +29,9 @@ CHAIN.npz is game.py's, LABELS.npz labels.py's (with the ball followed in one ca
    How much of the time has a place then, and how far the place jumps where the source changes.
 
 4  What there is in the stretches that have no place without the tracklets: candidates in one camera or none.
+
+--gt counts the path's boxes against the ball ground truth (game.py's arguments): in every picture the box of the
+camera the frame's place (or its flying ball) comes from, by where it comes from (SOURCES).
 
 OUT.npz, one row per cam2 frame in which the ball is seen: frame, t, xyz (NaN: flying), how (0 both cameras, 1 cam1
 alone, 2 cam2 alone, 3 / 4 cam1 / cam2 alone and flying, 5 / 6 a tracklet of cam1 / cam2 alone, 7 on the arc
@@ -59,6 +63,8 @@ SAME_PX = 12.0                   # a tracklet's box within this (or half its wid
 COURT = (40.0, 20.0)
 FAST, FAR = 35.0, 3.0            # a step of more than FAR m at more than FAST m/s: no ball makes it
 ISLAND_S = 5.0                   # an island is shorter than this
+SOURCES = (("both cameras", {0: (0, 1)}), ("followed in one camera", {1: (0,), 2: (1,)}), ("a tracklet of one camera", {5: (0,), 6: (1,)}),
+           ("on an arc", {7: (0, 1), 8: (0, 1)}), ("flying, no place", {3: (0,), 4: (1,)}))     # name, {how: the cameras whose box counts}
 HEIGHTS = ((-1.0, HIGH, f"on the floor (under {HIGH} m)"), (HIGH, 1.0, f"{HIGH}-1 m"), (1.0, 9.0, "over 1 m"))
 
 
@@ -190,6 +196,23 @@ def own_boxes(t2: np.ndarray, chain: dict, seen: dict, shift: float) -> np.ndarr
     return out
 
 
+def gt_boxes(at: dict, times: dict, t2: np.ndarray, shift: float, how: np.ndarray, own: np.ndarray) -> dict:
+    """{source: {picture: [box]}} of the path's boxes on the ground-truth pictures. at: {picture: its camera's
+    result} (game.picture_results), times: {camera: its results' times}; how (n,) and own (2, n, 5) per cam2 frame.
+    A cam1 picture is the cam2 frame of its moment. A box counts where the frame's place is from its camera."""
+    out = {name: {} for name, _ in SOURCES}
+    for f, i in at.items():
+        n = CAMS.index(f.split("_")[0])
+        t = times[CAMS[n]][i] - (shift if n == 0 else 0.0)
+        k = int(np.argmin(np.abs(t2 - t)))
+        if abs(t2[k] - t) >= 0.02 or not np.isfinite(own[n, k, 0]):
+            continue
+        for name, cams in SOURCES:
+            if n in cams.get(int(how[k]), ()):
+                out[name][f] = [tuple(own[n, k])]
+    return out
+
+
 def outside(p: np.ndarray) -> np.ndarray:
     """How far (m) the floor points (n, 2+) are outside the lines (0 inside)."""
     return np.maximum.reduce([-p[:, 0], p[:, 0] - COURT[0], -p[:, 1], p[:, 1] - COURT[1], np.zeros(len(p))])
@@ -263,10 +286,13 @@ def gaps(has: np.ndarray, fps: float) -> np.ndarray:
 
 def main():
     a = sys.argv[1:]
-    low = agree.LOW
+    low, truth = agree.LOW, None
     if "--low" in a:
         i = a.index("--low")
         low, a = float(a[i + 1]), a[:i] + a[i + 2:]
+    if "--gt" in a:
+        i = a.index("--gt")
+        truth, a = (Path(a[i + 1]), game.gt_where(a[i + 2])), a[:i] + a[i + 3:]
     videos, lists, pts = a[0:2], [x.split(",") for x in a[2:4]], [np.load(p) for p in a[4:6]]
     chain, lab, out = dict(np.load(a[6])), dict(np.load(a[7])), a[8]
     shift = float(chain["shift"])
@@ -377,6 +403,17 @@ def main():
     k = np.flatnonzero(how >= 0)
     own = own_boxes(t2, chain, mine, shift)
     np.savez_compressed(out, frame=k, t=t2[k], xyz=P["xyz"][k], how=how[k], big=P["big"][k], box1=own[0, k], box2=own[1, k], shift=shift)
+    if truth:
+        files, gt = labels.score.load_gt(truth[0])
+        parked = labels.score.load_parked(truth[0])
+        times = {c: res[n][0] for n, c in enumerate(CAMS)}
+        by = gt_boxes(game.picture_results(files, truth[1], times), times, t2, shift, how, own)
+        print("5  the path's boxes on the ground truth:")
+        for name, _ in SOURCES:
+            print(agree.line(name, agree.tally(by[name], files, gt, parked)))
+        with_place = {f: b for name, _ in SOURCES[:4] for f, b in by[name].items()}
+        print(agree.line("all with a place", agree.tally(with_place, files, gt, parked)))
+        print(agree.line("and the flying ball", agree.tally({**with_place, **by[SOURCES[4][0]]}, files, gt, parked)))
     print("->", out)
 
 

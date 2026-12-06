@@ -120,3 +120,21 @@ def test_an_island_is_taken_out_and_what_it_cut_off_stays():
     got = path.islands(t, X)
     assert got[100:106].all() and got.sum() == 6
     assert (path.outside(np.array([[5.0, 5.0], [-2.0, 5.0], [41.0, 23.5]])) == [0.0, 2.0, 3.5]).all()
+
+
+def test_a_ground_truth_picture_is_scored_with_the_box_of_the_camera_the_place_is_from():
+    """cam2's frames at 0, 0.1, ..., cam1 0.02 s later. Frame 1: both cameras (each picture its own box); frame 2:
+    followed in cam2 alone (cam1 has a tracklet's box there too: it is not what placed the ball, so it does not
+    count); frame 3: cam1 flying; frame 4: an island; a picture between two frames belongs to none."""
+    t2 = np.arange(6) * 0.1
+    times = {"cam1": np.r_[t2 + 0.02, 0.35 + 0.02], "cam2": t2}
+    how = np.array([-1, 0, 2, 3, 9, -1])
+    own = np.full((2, 6, 5), np.nan)
+    for k in range(1, 5):
+        own[0, k], own[1, k] = (10 * k, 0, 10 * k + 8, 8, 0.9), (20 * k, 0, 20 * k + 8, 8, 0.8)
+    at = {"cam1_f1": 1, "cam2_f1": 1, "cam1_f2": 2, "cam2_f2": 2, "cam1_f3": 3, "cam2_f3": 3, "cam1_f4": 4, "cam1_f9": 6, "cam2_f0": 0}
+    by = path.gt_boxes(at, times, t2, 0.02, how, own)
+    assert by["both cameras"] == {"cam1_f1": [(10, 0, 18, 8, 0.9)], "cam2_f1": [(20, 0, 28, 8, 0.8)]}
+    assert by["followed in one camera"] == {"cam2_f2": [(40, 0, 48, 8, 0.8)]}
+    assert by["flying, no place"] == {"cam1_f3": [(30, 0, 38, 8, 0.9)]}
+    assert not by["a tracklet of one camera"] and not by["on an arc"]
