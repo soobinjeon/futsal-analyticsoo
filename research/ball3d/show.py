@@ -32,15 +32,18 @@ PANEL = (960, 540)
 MAP_W, MAP_H, TRAIL_S, ZOOM, CUT, TOUCH_S = 1180, 600, 1.5, 4, 30, 0.7
 MARKS = {"both": ("both cameras", (0, 220, 0)), "followed": ("one camera, followed from the chain", (0, 220, 255)),
          "tracklet": ("one camera, joined on its own", (0, 140, 255)), "arc": ("on the arc of a flight", (255, 220, 0)),
+         "between": ("not seen for 0.3 s or less: straight between", (200, 200, 120)),
          "flying": ("seen, in the air: no place", (255, 0, 255)), "island": ("seen, taken out (no ball gets there)", (0, 0, 255)),
          "unused": ("a box the path does not use", (255, 255, 255))}
-KIND = {0: "both", 1: "followed", 2: "followed", 3: "flying", 4: "flying", 5: "tracklet", 6: "tracklet", 7: "arc", 8: "arc", 9: "island"}
+KIND = {0: "both", 1: "followed", 2: "followed", 3: "flying", 4: "flying", 5: "tracklet", 6: "tracklet", 7: "arc", 8: "arc", 9: "island", 10: "between"}
 
 
 def mark(how: int, cam: int) -> str:
     """The name in MARKS of camera cam's (0, 1) box in a frame whose place comes from `how` (path.py's)."""
     if how in (0, 7, 8, 9):
         return KIND[how]
+    if how == 10:                                                        # the place is not from a box
+        return "unused"
     return KIND[how] if (how - 1) % 2 == cam else "unused"
 
 
