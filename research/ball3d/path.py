@@ -435,6 +435,9 @@ def main():
                     ("the source changes (followed)", change & ~track & ~air), ("the source changes (tracklet)", change & track),
                     ("an arc begins or ends (at one camera's floor place)", near & (h0 != h1) & air & ~filled & (h0 != 0) & (h1 != 0)),
                     ("the source changes, the one camera's box is not big", change & ~big & ~filled)):
+        if not m.any():                                                      # 12/1: no arc at all in the whole recording
+            print(f"   from one frame to the next, {name}: 0 steps")
+            continue
         print(f"   from one frame to the next, {name}: {m.sum()} steps, {np.median(jump[m]):.2f} m (median), 90% within {np.percentile(jump[m], 90):.2f} m, "
               f"over 1.2 m (35 m/s) in {(jump[m] > 1.2).mean():.1%}")
     print("4  the stretches without a place (chain and followed ball only): a candidate that does not stay, in at least one camera")
