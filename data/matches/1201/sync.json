@@ -1,18 +1,18 @@
 {
- "offset_a_minus_b_s": 140.3359,
- "method": "audio: futsal.sync.align_segments (1분 구간마다 소리 패턴 맞춤, 중앙값 + 직선)",
+ "offset_a_minus_b_s": 140.266,
+ "method": "ball: research/ball3d/clock.py (두 카메라가 본 빠른 공이 가장 가까이 만나는 시간 차; docs/ball-3d.md 15절). 소리로 잰 값은 audio_offset_s (audio: futsal.sync.align_segments (1분 구간마다 소리 패턴 맞춤, 중앙값 + 직선))",
  "hint_s": 140.0,
  "n_used": 123,
  "n_windows": 141,
  "stderr_s": 0.003538594819092225,
  "drift_ppm": 0.0,
- "offset_at_cam2_start_s": 140.3358707454782,
+ "offset_at_cam2_start_s": 140.266,
  "warning": null,
  "cut": "virtual: 사본 파일은 만들지 않음. 보정은 원본 영상으로 했고 court_map.load가 이 표로 사본 시각으로 옮긴다",
  "videos": {
   "20261201_193838_sync.mp4": {
    "source": "20261201_193838.mp4",
-   "source_time_of_output_0_s": 140.3359,
+   "source_time_of_output_0_s": 140.266,
    "duration_s": 8483.921,
    "source_frames": 258825,
    "virtual": true
@@ -29,5 +29,6 @@
   "1": "20261201_193838_sync.mp4",
   "2": "20261201_194058_sync.mp4"
  },
- "made_by": "auto_match.py"
+ "made_by": "auto_match.py",
+ "audio_offset_s": 140.3359
 }
