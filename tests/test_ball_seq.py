@@ -59,6 +59,8 @@ def test_changed_moves_the_labels_with_the_picture():
         cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
         if 2 <= cx < pic.shape[3] - 2 and 2 <= cy < pic.shape[2] - 2:
             assert pic[i, :, cy, cx].mean() > pic[i].mean()                                 # the square is where the label says
+    sizes = {train.changed(x, y, g, small=0.5)[0].shape[-1] for _ in range(40)}
+    assert min(sizes) < 0.75 * train.CUT - 8 and max(sizes) > train.CUT and min(sizes) >= 0.5 * train.CUT   # --small 0.5: down to half
 
 
 def test_peaks_and_any_size():
@@ -99,3 +101,12 @@ def test_boxes_of_a_model_with_labels_half_a_step_off_are_put_on_the_frame_betwe
     assert len(halfstep.both(old(4)[:1], old(5)[1:2])) == 0              # the ball two frames before and two after: none
     wide = np.array([box(*fast(10), w=40.0)])
     assert len(halfstep.both(old(4), wide)) == 0 and len(halfstep.both(np.zeros((0, 5)), old(5))) == 0
+
+
+def test_the_score_by_the_balls_width():
+    """Four balls of 8, 12, 16 and 30 px; the 12 px one has a box under the threshold, the 30 px one a box beside it."""
+    from training.ball.seq import score as seq_score
+    gt = {"a": (0, 0, 8, 8), "b": (0, 0, 12, 12), "c": (0, 0, 16, 16), "d": (0, 0, 30, 30)}
+    pred = {"a": [(0, 0, 8, 8, 0.9)], "b": [(0, 0, 12, 12, 0.4)], "c": [(1, 1, 17, 17, 0.6)], "d": [(100, 100, 130, 130, 0.9)]}
+    assert seq_score.by_width(pred, gt, 0.5) == [(1, 1), (1, 0), (1, 1), (1, 0)]
+    assert seq_score.by_width(pred, gt, 0.3) == [(1, 1), (1, 1), (1, 1), (1, 0)]
