@@ -112,7 +112,7 @@ python -m service.hub            # → http://127.0.0.1:8100/  (이 PC에서만 
 python -m futsal.calib.auto_match <cam1.mp4> <cam2.mp4> --match <경기> --yes     # 클릭 없는 자동 보정
 ```
 
-결과는 `data/matches/<경기>/`에 생깁니다. 자동 보정이 안 되면 클릭 보정(`futsal.calib.calibrate`)을 씁니다 ([보정 문서](docs/calibration.md)).
+결과는 `data/matches/<경기>/`에 생깁니다. 자동 보정이 안 되면 클릭 보정(`futsal.calib.calibrate`)을 씁니다 ([보정 문서](docs/calibration.md)). 폰이 골대 옆 구석에 있어 코너가 화면 밖이면 흰 직선으로 기준을 잡는 `futsal.calib.line_anchor`, 촬영 중 폰이 돌아갔으면 `futsal.calib.chain`을 씁니다(12/1, 12/3이 이렇게 보정됨).
 
 ## 분석 서버
 

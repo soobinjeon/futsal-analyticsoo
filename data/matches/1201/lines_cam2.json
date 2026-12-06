@@ -1,0 +1,11 @@
+{
+ "video": "20261201_194058.mp4",
+ "t": 300,
+ "mirror": true,
+ "court": [35.0, 17.5],
+ "lines": {"side": [[60, 330], [340, 1000], 14], "goal": [[1790, 1070], [1910, 940], 16], "half": [[120, 362], [1040, 275], 5], "left": [[760, 240], [1880, 345], 5]},
+ "cross": {"corner_near_r": ["goal", "side"], "hw_r": ["side", "half"], "hw_l": ["half", "left"], "corner_near_l": ["goal", "left"]},
+ "far": {"corner_far_r": [40, 282], "corner_far_l": [700, 232], "far_pa_goal_r": [97, 278], "far_pa_goal_l": [677, 237]},
+ "refine": {"anchors": ["hw_r", "hw_l"], "weight": 1.0},
+ "mask": [[0, 0, 1920, 262]]
+}

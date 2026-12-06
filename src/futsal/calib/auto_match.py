@@ -40,7 +40,7 @@ import cv2
 import numpy as np
 
 from futsal.calib import service as svc
-from futsal.calib.core import click_landmarks, front_facing, match_dir, to_world
+from futsal.calib.core import click_landmarks, front_facing, match_dir, resolve_video, to_world
 from futsal.calib.refine import project
 
 SESSION_ROOT = svc.DEFAULT_ROOT
@@ -70,7 +70,7 @@ def virtual_clicks(cal, size):
 
 
 def video_size(path):
-    cap = cv2.VideoCapture(path)
+    cap = cv2.VideoCapture(resolve_video(path))  # "video"가 파일 이름뿐인 보정(line_anchor)도 읽는다
     size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
     cap.release()
     if min(size) <= 0:

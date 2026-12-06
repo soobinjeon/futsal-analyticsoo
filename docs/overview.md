@@ -61,7 +61,7 @@ main에 PR 34개가 들어갔습니다. 단계는 [재설계 문서의 순서](r
 
 | | 내용 |
 |---|---|
-| 운영 | 소리로 두 영상의 시간 차(`futsal.sync`). 카메라마다 바닥 호모그래피 두 개, 흰 선 맞춤, 경기 전체에서 보정 추적(`futsal.calib`). 클릭 없는 자동 보정 `futsal.calib.auto_match`, 안 되면 클릭 보정 |
+| 운영 | 소리로 두 영상의 시간 차(`futsal.sync`). 카메라마다 바닥 호모그래피 두 개, 흰 선 맞춤, 경기 전체에서 보정 추적(`futsal.calib`). 클릭 없는 자동 보정 `futsal.calib.auto_match`, 안 되면 클릭 보정. 골대 옆 구석의 카메라는 흰 직선으로 기준을 잡고(`line_anchor`), 돌아간 카메라는 배경 특징점으로 보정을 넘김(`chain`): 12/1, 12/3 |
 | 모델 | `court_seg` 코트 라인 분할(TorchScript, 윤호근). `court_keypoint`는 선택이고 지금 없음 |
 | 학습 | `training/court/` (데이터셋 만들기, Colab 노트북, 자동 보정 평가) |
 | 결과물 | `data/matches/<경기>/` (보정·시간 차 JSON, git으로 관리) |
