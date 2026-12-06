@@ -156,7 +156,7 @@ pytest          # 영상·GPU 없이 돕니다
 ## 문서
 
 - **[진행 상황과 파이프라인 정리](docs/overview.md)**: 지금까지 한 것, 확인할 수 있는 것, 파트별 학습·운영, 데이터·모델 관리
-- **[선수·공 인식과 추적 재설계 (계획)](docs/redesign.md)**, 0단계 결과: [포즈 선생 모델 비교](docs/pose-teacher.md), [SAM 3 사전 라벨 시험](docs/sam3-teacher.md), 1단계: [사전 라벨 구조](docs/prelabel.md), 2단계: [화면 안 조각 잇기의 기준선과 첫 연결기](docs/inview-linker.md), 3단계: [공: 두 카메라의 후보가 3D에서 만나는가](docs/ball-3d.md)
+- **[선수·공 인식과 추적 재설계 (계획)](docs/redesign.md)**, 0단계 결과: [포즈 선생 모델 비교](docs/pose-teacher.md), [SAM 3 사전 라벨 시험](docs/sam3-teacher.md), 1단계: [사전 라벨 구조](docs/prelabel.md), 2단계: [화면 안 조각 잇기의 기준선과 첫 연결기](docs/inview-linker.md), 3단계: [공: 두 카메라의 후보가 3D에서 만나는가](docs/ball-3d.md), [공 모델 BallNet의 구조](docs/ball-model.md) ([발표 자료](docs/ball-model.pptx))
 - [지금까지 확인한 결과](docs/results.md), [예전 비교 기록](docs/validation-history.md)
 - [추적 v2: 방법, 결과, 알게 된 것](docs/tracking-v2.md), [선수 ID 추적 조사](docs/tracking-survey.md)
 - [코트 보정](docs/calibration.md), [두 카메라 → 한 코트 검토](docs/bev-review.md), [공 검출·추적](docs/ball-tracking.md), [예전 공 도구](docs/ball-detection.md)
