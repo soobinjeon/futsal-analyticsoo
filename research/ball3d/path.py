@@ -340,7 +340,7 @@ def main():
     videos, lists, pts = a[0:2], [x.split(",") for x in a[2:4]], [np.load(p) for p in a[4:6]]
     chain, lab, out = dict(np.load(a[6])), dict(np.load(a[7])), a[8]
     shift = float(chain["shift"])
-    res = [game.results(lists[i], pts[i], low) for i in range(2)]
+    res = [game.results_and_still(lists[i], pts[i], low) for i in range(2)]
     t2 = res[1][0]
     fps = (len(t2) - 1) / (t2[-1] - t2[0])
     cams = {c: game.Camera(i + 1, videos[i]) for i, c in enumerate(CAMS)}
@@ -374,7 +374,7 @@ def main():
     row[kc] = np.arange(len(kc))
     for n, c in enumerate(CAMS):
         times = res[n][0]
-        boxes = moving(times, res[n][1], game.staying(res[n][1], times))
+        boxes = moving(times, res[n][1], res[n][2])
         at = np.clip(np.searchsorted(times, t2 + (shift if n == 0 else 0.0)), 0, len(times) - 1)     # cam2's frame -> this camera's result
         cand.append(np.array([B[:, 4].max() if len(B) else 0.0 for B in boxes])[at])
         T = tracklets(times, boxes)

@@ -65,9 +65,10 @@ def place_at(chain: dict, ts: np.ndarray, fill_s: float = agree.FILL_S) -> np.nd
     return out
 
 
-def camera_labels(cam, times: np.ndarray, boxes: list, places: np.ndarray, wh=(1920, 1080)) -> dict:
-    """The labels of one camera: times are the camera's own, places (n, 3) the ball at each result (NaN: unknown)."""
-    still = game.staying(boxes, times)
+def camera_labels(cam, times: np.ndarray, boxes: list, places: np.ndarray, wh=(1920, 1080), still: set | None = None) -> dict:
+    """The labels of one camera: times are the camera's own, places (n, 3) the ball at each result (NaN: unknown).
+    still: game.staying()'s cells when they were told from more candidates than `boxes` (game.results_and_still)."""
+    still = game.staying(boxes, times) if still is None else still
     rows, known = [], []
     for i in np.flatnonzero(np.isfinite(places[:, 0])):
         t, X, B = float(times[i]), places[i], boxes[i]
@@ -194,14 +195,14 @@ def main():
         low, a = float(a[i + 1]), a[:i] + a[i + 2:]
     videos, lists, pts, chain, out = a[0:2], [x.split(",") for x in a[2:4]], [np.load(p) for p in a[4:6]], dict(np.load(a[6])), a[7]
     shift = float(chain["shift"])
-    res = [game.results(lists[i], pts[i], low) for i in range(2)]
+    res = [game.results_and_still(lists[i], pts[i], low) for i in range(2)]
     cams = {c: game.Camera(i + 1, videos[i]) for i, c in enumerate(CAMS)}
     lab, save = {}, {}
     for n, c in enumerate(CAMS):
-        times, boxes = res[n]
+        times, boxes, still = res[n]
         stride = max(int(round(len(pts[n]) / len(times))), 1)
         places = place_at(chain, times - (shift if n == 0 else 0.0))
-        L = camera_labels(cams[c], times, boxes, places)
+        L = camera_labels(cams[c], times, boxes, places, still=still)
         lab[c] = L = with_followed(L, boxes, followed(times, boxes, L, places))
         kinds = {k: int((L["kind"] == k).sum()) for k in (1, 2, 3, 0, -1)}
         print(f"{c}: the ball's place is known in {len(L['known'])} of {len(times)} frames ({len(L['known']) / len(times):.0%}): "
