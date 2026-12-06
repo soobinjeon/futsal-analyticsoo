@@ -24,6 +24,7 @@ from futsal.ball import detect, kalman, merge, static
 from futsal.calib import nearfar
 
 STEPS = (detect, merge, static, kalman)          # their source is part of the cache key
+RETIME = "result i is frame i * stride"          # what retime takes a result for: a cache without it is re-timed
 
 
 def stride_for(fps: float) -> int:
@@ -44,9 +45,10 @@ def frame_times(video: str) -> np.ndarray:
 
 
 def retime(t: np.ndarray, fps: float, stride: int, pts: np.ndarray) -> np.ndarray:
-    """His t = i * stride / fps (offset 0) -> the timestamp of the frame Ultralytics read for result i."""
+    """His t = i * stride / fps (offset 0) -> the timestamp of the frame Ultralytics read for result i: with
+    vid_stride it reads the frames 0, stride, 2 * stride, ... (tests/test_ball_run.py asks the installed loader)."""
     i = np.round(np.asarray(t, float) * fps / stride).astype(int)
-    f = np.clip(i * stride + stride - 1, 0, len(pts) - 1)
+    f = np.clip(i * stride, 0, len(pts) - 1)
     return pts[f]
 
 
@@ -62,23 +64,26 @@ def ball_track_csv(video: str, cam: str, model: str, out_dir: str) -> str:
     code = "".join(inspect.getsource(m) for m in STEPS).encode("utf-8")
     want = {"video": nearfar.file_name(video), "video_bytes": os.path.getsize(video), "model": nearfar.file_name(model),
             "model_sha1": hashlib.sha1(Path(model).read_bytes()).hexdigest(),          # a retrained best.pt has the same size
-            "code_sha1": hashlib.sha1(code).hexdigest(), "stride": stride, "filter_static": cam == "cam2"}
-    final, meta_path = folder / "track_pts.csv", folder / "meta.json"
-    if final.exists() and meta_path.exists() and json.loads(meta_path.read_text(encoding="utf-8")) == want:
+            "code_sha1": hashlib.sha1(code).hexdigest(), "stride": stride, "filter_static": cam == "cam2", "retime": RETIME}
+    final, meta_path, track = folder / "track_pts.csv", folder / "meta.json", folder / "track.csv"
+    have = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else None
+    if final.exists() and have == want:
         print(f"  {cam}: 저장된 공 추적 결과 사용 ({final})")
         return str(final)
-    raw = {}
-    for imgsz in (1280, 1920):
-        raw[imgsz] = folder / f"raw_{imgsz}.csv"
-        print(f"  {cam}: 공 검출 (futsal.ball.detect, imgsz {imgsz}, 영상 전체)...", flush=True)
-        detect.detect_video(video, str(raw[imgsz]), 0.0, stride, imgsz, model)
-    merged = folder / "merged.csv"
-    merge.merge(str(raw[1280]), str(raw[1920]), str(merged))
-    if want["filter_static"]:
-        static.filter_static(str(merged), str(folder / "merged_ns.csv"))
-        merged = folder / "merged_ns.csv"
-    track = folder / "track.csv"
-    kalman.track_ball(str(merged), str(track))
+    if track.exists() and have is not None and {**have, "retime": RETIME} == want:
+        print(f"  {cam}: 저장된 공 추적 결과의 시각만 다시 맞춤 ({track})")
+    else:
+        raw = {}
+        for imgsz in (1280, 1920):
+            raw[imgsz] = folder / f"raw_{imgsz}.csv"
+            print(f"  {cam}: 공 검출 (futsal.ball.detect, imgsz {imgsz}, 영상 전체)...", flush=True)
+            detect.detect_video(video, str(raw[imgsz]), 0.0, stride, imgsz, model)
+        merged = folder / "merged.csv"
+        merge.merge(str(raw[1280]), str(raw[1920]), str(merged))
+        if want["filter_static"]:
+            static.filter_static(str(merged), str(folder / "merged_ns.csv"))
+            merged = folder / "merged_ns.csv"
+        kalman.track_ball(str(merged), str(track))
     with open(track, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
     if rows:

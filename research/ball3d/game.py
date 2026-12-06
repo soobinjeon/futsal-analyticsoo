@@ -58,7 +58,7 @@ HANG = (0.5, 1.0, 2.0)           # pairs above (m) in one cell of agree.STILL[0]
 def results(files: list, pts: np.ndarray, low: float = agree.LOW) -> tuple[np.ndarray, list]:
     """(time of every result (n,), [result] -> (k, 5) boxes) of the candidate CSVs of one video. futsal.ball.detect
     writes its results in order, a row without a box for a frame with none: the i-th different t is result i, and
-    it is the video's frame i * stride + stride - 1 (futsal.ball.run.retime)."""
+    it is the video's frame i * stride (futsal.ball.run.retime; training.ball.seq.detect writes the same)."""
     per_file = []
     for f in files:
         rows, last = [], None
@@ -72,7 +72,7 @@ def results(files: list, pts: np.ndarray, low: float = agree.LOW) -> tuple[np.nd
         per_file.append(rows)
     n = min(len(r) for r in per_file)
     stride = max(int(round(len(pts) / n)), 1)
-    times = pts[np.clip(np.arange(n) * stride + stride - 1, 0, len(pts) - 1)]
+    times = pts[np.clip(np.arange(n) * stride, 0, len(pts) - 1)]
     out = []
     for i in range(n):
         keep = []

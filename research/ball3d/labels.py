@@ -207,8 +207,8 @@ def main():
         print(f"{c}: the ball's place is known in {len(L['known'])} of {len(times)} frames ({len(L['known']) / len(times):.0%}): "
               f"ball {kinds[1]}, placed {kinds[2]}, not ball {kinds[0]}, ignored {kinds[-1]}; "
               f"followed in this camera alone in {kinds[3]} more frames ({kinds[3] / len(times):.0%})")
-        save |= {f"{c}_frame": L["result"] * stride + stride - 1, f"{c}_t": times[L["result"]], f"{c}_box": L["box"], f"{c}_kind": L["kind"],
-                 f"{c}_known": L["known"] * stride + stride - 1, f"{c}_followed": L["followed"] * stride + stride - 1}
+        save |= {f"{c}_frame": L["result"] * stride, f"{c}_t": times[L["result"]], f"{c}_box": L["box"], f"{c}_kind": L["kind"],
+                 f"{c}_known": L["known"] * stride, f"{c}_followed": L["followed"] * stride}
     if gt:
         gt_count(gt[0], gt[1], {c: res[n][0] for n, c in enumerate(CAMS)}, lab)
     np.savez_compressed(out, **save)

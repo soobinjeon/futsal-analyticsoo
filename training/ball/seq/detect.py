@@ -3,8 +3,8 @@
     python -m training.ball.seq.detect MODEL.pt VIDEO OUT.csv [--stride 0] [--low 0.05] [--from S --to S --pts PTS.npy]
 
 One result for every STRIDE-th frame (0: about 30 a second, as futsal.ball.run.stride_for), result i being the
-video's frame i * STRIDE + STRIDE - 1 as there; the model sees that frame with the ones STRIDE before and after
-(the first and the last result have no neighbour and are empty). Columns t, x1, y1, x2, y2, conf; a frame without
+video's frame i * STRIDE as there; the model sees that frame with the ones STRIDE before and after (the first
+and the last result have no neighbour and are empty). Columns t, x1, y1, x2, y2, conf; a frame without
 a peak of LOW or more is one row without a box, so research/ball3d/game.py reads the file as it reads the old
 model's. With --from / --to (seconds on the video's clock, PTS.npy from futsal.ball.run.frame_times) the frames
 outside are written empty without being looked at.
@@ -47,12 +47,12 @@ def main():
             for b in boxes:
                 w.writerow([t, *(round(float(v), 1) for v in b[:4]), round(float(b[4]), 3)])
         while cap.grab():
-            if first - stride <= idx <= last + stride and (idx + 1) % stride == 0:
+            if first - stride <= idx <= last + stride and idx % stride == 0:
                 ok, img = cap.retrieve()
                 if ok:
                     held[idx] = img
             mid = idx - stride                                       # the result whose later neighbour this frame is
-            if mid >= 0 and (mid + 1) % stride == 0:
+            if mid >= 0 and mid % stride == 0:
                 boxes = []
                 three = [held.get(mid + d) for d in (-stride, 0, stride)]
                 if first <= mid < last and all(im is not None for im in three):
@@ -63,15 +63,15 @@ def main():
                     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
                         boxes = peaks(net(pic.contiguous(memory_format=torch.channels_last))[:, :, :h, :wd], low=low)[0]
                     n_box += len(boxes)
-                write((mid + 1) // stride - 1, boxes)
+                write(mid // stride, boxes)
                 n_res += 1
                 held.pop(mid - stride, None)
                 if n_res % 5000 == 0:
                     print(f"   {n_res} results, {n_box} boxes", flush=True)
             idx += 1
         for mid in range(idx - stride, idx):                         # the last result has no later frame
-            if mid >= 0 and (mid + 1) % stride == 0:
-                write((mid + 1) // stride - 1, [])
+            if mid >= 0 and mid % stride == 0:
+                write(mid // stride, [])
                 n_res += 1
     print(f"{video}: {idx} frames, stride {stride}, {n_res} results, {n_box} boxes of {low} or more -> {out}", flush=True)
 

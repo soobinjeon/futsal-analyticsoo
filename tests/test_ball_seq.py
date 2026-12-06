@@ -83,3 +83,19 @@ def test_plan_takes_the_followed_frames_when_asked():
     y = torch.full((1, crops.ROWS, 5), float("nan"))
     y[0, 0] = torch.tensor([40.0, 40, 56, 56, 3])
     assert train.targets(y, 96, 96, placed_ball=False)[3].sum() == 1                       # a followed ball is a ball
+
+
+def test_boxes_of_a_model_with_labels_half_a_step_off_are_put_on_the_frame_between_two_results():
+    from training.ball.seq import halfstep
+
+    def box(x, y, conf=0.9, w=16.0):
+        return [x - w / 2, y - w / 2, x + w / 2, y + w / 2, conf]
+    fast, slow = lambda f: (100 + 7.0 * f, 300.0), lambda f: (900 - 1.0 * f, 500.0)      # px in the video's frame f
+    old = lambda i: np.array([box(*fast(2 * i)), box(*fast(2 * i + 2), conf=0.7), box(*slow(2 * i + 1))])   # result i then
+    got = halfstep.both(old(4), old(5))                                  # the video's frame 10
+    centre = (got[:, :2] + got[:, 2:4]) / 2
+    assert len(got) == 2 and np.allclose(centre[0], fast(10)) and np.allclose(centre[1], slow(10))
+    assert np.allclose(got[:, 4], [0.8, 0.9])                            # the mean of the two
+    assert len(halfstep.both(old(4)[:1], old(5)[1:2])) == 0              # the ball two frames before and two after: none
+    wide = np.array([box(*fast(10), w=40.0)])
+    assert len(halfstep.both(old(4), wide)) == 0 and len(halfstep.both(np.zeros((0, 5)), old(5))) == 0
