@@ -1,6 +1,7 @@
 """A video to look at the ball's path: both cameras' pictures with the ball marked, and the path on the court.
 
     python research/ball3d/show.py VIDEO1 VIDEO2 PTS1.npy PTS2.npy PATH.npz OUT.mp4 FROM_S TO_S [--tracks TRACKS.json]
+                                   [--states STATES.npz]
 
 PATH.npz is path.py's, PTS the time of every frame of each video (futsal.ball.run), FROM_S..TO_S seconds on
 cam2's clock. One output frame per frame of cam2.
@@ -9,7 +10,8 @@ cam2's clock. One output frame per frame of cam2.
   bottom   the court from above: the ball (white, ringed in that colour; a second ring that grows with its height),
            its last TRAIL_S seconds, a grey ring at the last place while it has none, and with --tracks the players
            of research/inview/game.py (their clock is cam1's). To the right the ball of each camera ZOOM times as
-           large.
+           large. With --states (states.py's file) the frame's state is written under the place, and a touch
+           stays TOUCH_S seconds on the map as a white ring with the player's number.
 The video shows people: OUT.mp4 belongs outside the repository. It is written with ffmpeg (H.264) where the
 imageio_ffmpeg package is there, by OpenCV (mp4v, several times the size) where not.
 """
@@ -27,7 +29,7 @@ from futsal.geometry.court import Court  # noqa: E402
 from futsal.viz.trackview import color_of, court_canvas  # noqa: E402
 
 PANEL = (960, 540)
-MAP_W, MAP_H, TRAIL_S, ZOOM, CUT = 1180, 600, 1.5, 4, 30
+MAP_W, MAP_H, TRAIL_S, ZOOM, CUT, TOUCH_S = 1180, 600, 1.5, 4, 30, 0.7
 MARKS = {"both": ("both cameras", (0, 220, 0)), "followed": ("one camera, followed from the chain", (0, 220, 255)),
          "tracklet": ("one camera, joined on its own", (0, 140, 255)), "arc": ("on the arc of a flight", (255, 220, 0)),
          "flying": ("seen, in the air: no place", (255, 0, 255)), "island": ("seen, taken out (no ball gets there)", (0, 0, 255)),
@@ -117,10 +119,14 @@ def panel(img: np.ndarray, box: np.ndarray, name: str | None, title: str) -> tup
 
 def main():
     a = sys.argv[1:]
-    tracks = None
+    tracks = st = None
     if "--tracks" in a:
         i = a.index("--tracks")
         tracks, a = json.loads(Path(a[i + 1]).read_text(encoding="utf-8")), a[:i] + a[i + 2:]
+    if "--states" in a:
+        i = a.index("--states")
+        st, a = dict(np.load(a[i + 1])), a[:i] + a[i + 2:]
+        st_row, st_names = {int(f): n for n, f in enumerate(st["frame"])}, [str(x) for x in st["names"]]
     videos, pts, path, out, t0, t1 = a[0:2], [np.load(p) for p in a[2:4]], dict(np.load(a[4])), a[5], float(a[6]), float(a[7])
     shift = float(path["shift"])
     court = Court(40.0, 20.0)
@@ -176,6 +182,11 @@ def main():
             (x, y), = P(last[1])
             cv2.circle(m, (int(x), int(y)), 8, (170, 170, 170), 2, cv2.LINE_AA)
             text(m, f"{t - last[0]:.1f} s", (int(x) + 12, int(y) + 5), 0.5, (200, 200, 200))
+        if st is not None:
+            for j in np.flatnonzero((st["touch_t"] <= t) & (st["touch_t"] > t - TOUCH_S)):
+                (x, y), = P(st["touch_xy"][j])
+                cv2.circle(m, (int(x), int(y)), 16, (255, 255, 255), 2, cv2.LINE_AA)
+                text(m, f"touch {int(st['touch_who'][j])}" if st["touch_who"][j] >= 0 else "kink", (int(x) + 20, int(y) + 22), 0.5)
         low[:, :MAP_W] = m
         x0 = MAP_W + 20
         text(low, f"t {t:7.2f} s", (x0, 40), 0.9, bold=2)
@@ -183,6 +194,9 @@ def main():
         text(low, state, (x0, 80), 0.7, MARKS[KIND[how]][1] if how >= 0 else (160, 160, 160), 2)
         if np.isfinite(X[0]):
             text(low, f"place ({X[0]:.1f}, {X[1]:.1f}) m, height {X[2]:.2f} m", (x0, 115))
+        if st is not None and k in st_row:
+            n = st_row[k]
+            text(low, st_names[st["state"][n]] + (f" {int(st['who'][n])}" if st["who"][n] >= 0 else ""), (x0, 150), 0.7, (255, 255, 255), 2)
         for n, (words, colour) in enumerate(MARKS.values()):
             cv2.circle(low, (x0 + 8, 190 + 34 * n), 8, colour, -1, cv2.LINE_AA)
             text(low, words, (x0 + 28, 196 + 34 * n), 0.55, (220, 220, 220))
