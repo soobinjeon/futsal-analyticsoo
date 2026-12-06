@@ -20,6 +20,7 @@ What is different from the two-minute clips of agree.py:
            on the floor) is not the ball of the game, and its ray crosses the other camera's rays somewhere over the
            court: with a still thing of the other camera always at the same place in the air, with the real ball
            wherever it passes that ray. A pair with such a box in either camera is left out.
+           The spots are told from every candidate of STAY's conf or more, whatever --low is.
   hanging  nothing stays at one place in the air: a ball thrown straight up is within half a metre of its top for 0.6 s.
            Pairs at a place above HANG[0] m where pairs are found for a second (HANG) are two still things that the
            rule above did not know yet (a lamp that has just come on), and are left out for that time.
@@ -52,6 +53,7 @@ NEAR = 90.0                      # px a ball can move between two frames of one 
 LIKE = (0.6, 1.7)                # size of the box after against the box before, to be the same thing
 STEP_S = 0.1                     # two frames of a camera further apart than this are not joined
 STAY = (12, 60.0, 0.5, 0.1)      # cells of (px) with a candidate of conf >= [3] in at least [2] of the frames of [1] s
+                                 # ([3] and not --low: results_and_still)
 HANG = (0.5, 1.0, 2.0)           # pairs above (m) in one cell of agree.STILL[0] m in at least (s) of the frames of (s)
 
 
@@ -81,6 +83,15 @@ def results(files: list, pts: np.ndarray, low: float = agree.LOW) -> tuple[np.nd
                 keep.append(b)
         out.append(np.array(keep, float).reshape(-1, 5))
     return times, out
+
+
+def results_and_still(files: list, pts: np.ndarray, low: float = agree.LOW) -> tuple[np.ndarray, list, set]:
+    """(results()'s times and boxes of conf >= low, staying()'s cells). The cells are told from every candidate of
+    STAY[3] or more, whatever `low` is: a lamp whose conf goes up and down around `low` is over it in fewer than half
+    of the frames, and its pairs came through (12/3, cam2: a headlamp behind the fence at 0.3, 250 rows of the chain
+    of 20 minutes at one pixel, each with whatever of cam1 passed its ray)."""
+    times, every = results(files, pts, min(low, STAY[3]))
+    return times, [B[B[:, 4] >= low] for B in every], staying(every, times)
 
 
 def at_moment(times: np.ndarray, boxes: list, t: float) -> np.ndarray:
@@ -247,7 +258,7 @@ def main():
             i = a.index(k)
             opt[k], a = float(a[i + 1]), a[:i] + a[i + 2:]
     videos, lists, pts, out = a[0:2], [x.split(",") for x in a[2:4]], [np.load(p) for p in a[4:6]], a[6]
-    (t1, b1), (t2, b2) = (results(lists[i], pts[i], opt["--low"]) for i in range(2))
+    (t1, b1, stay1), (t2, b2, stay2) = (results_and_still(lists[i], pts[i], opt["--low"]) for i in range(2))
     fps = (len(t2) - 1) / (t2[-1] - t2[0])
     k0 = int(np.searchsorted(t2, opt["--from"]))
     k1 = int(np.searchsorted(t2, opt["--to"])) if opt["--to"] is not None else len(t2)
@@ -258,7 +269,6 @@ def main():
     found = found_pairs(cams, t1, b1, t2, b2, k0, k1, opt["--shift"], opt["--meet"])
     n_pairs = np.array([len(f) for f in found])
     print(f"pairs whose rays pass within {opt['--meet']} m: in {(n_pairs > 0).mean():.0%} of the frames, {n_pairs[n_pairs > 0].mean():.1f} a frame where there is one")
-    stay1, stay2 = staying(b1, t1), staying(b2, t2)
     found = moving_pairs(found, t2[k0:k1], opt["--shift"], stay1, stay2)
     n_moving = np.array([len(f) for f in found])
     print(f"spots of the picture where candidates stay: {len({c[1:] for c in stay1})} in cam1, {len({c[1:] for c in stay2})} in cam2; "

@@ -118,3 +118,22 @@ def test_pairs_that_stay_at_one_place_in_the_air_are_left_out_for_that_time():
     chain, _, kept, _ = game.chain_of(found, 30.0)
     assert all(it[0][2] < 0.5 for f in kept[280:410] for it in f) and len(kept[2200]) == 2
     assert len(chain) == n
+
+
+def test_a_still_thing_under_the_pairing_threshold_half_of_the_time_still_stays(tmp_path):
+    """A lamp with conf around 0.3 is over 0.3 in one frame of three; told from 0.1 on, it stays."""
+    game = labels.game
+    n = 90
+    rows = ["t,x1,y1,x2,y2,conf"]
+    for i in range(n):
+        x1, y1, x2, y2, _ = box(900, 300)
+        rows.append(f"{i / 30:.3f},{x1},{y1},{x2},{y2},{0.32 if i % 3 == 0 else 0.25}")
+        x1, y1, x2, y2, _ = box(100 + 6 * i, 500)
+        rows.append(f"{i / 30:.3f},{x1},{y1},{x2},{y2},0.8")
+    (tmp_path / "c.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    pts = np.arange(n) / 30.0
+    times, boxes = game.results([str(tmp_path / "c.csv")], pts, 0.3)
+    assert not game.staying(boxes, times)                                  # as it was: seen in a third of the frames
+    times, boxes, still = game.results_and_still([str(tmp_path / "c.csv")], pts, 0.3)
+    assert {c[1:] for c in still} == {(900 // 12, 300 // 12)}
+    assert [len(B) for B in boxes] == [2 if i % 3 == 0 else 1 for i in range(n)]      # the boxes are still those of 0.3 or more
