@@ -140,6 +140,22 @@ def test_a_ground_truth_picture_is_scored_with_the_box_of_the_camera_the_place_i
     assert not by["a tracklet of one camera"] and not by["on an arc"]
 
 
+def test_a_false_box_of_a_pair_is_the_hidden_ball_where_the_other_pictures_truth_has_the_ball_there():
+    """cam2's frames at 0, 0.1, ...; a pair in frames 1, 2, 3 and a ball followed in cam2 alone in frame 4. f1: cam1's
+    truth has no ball, cam2's ball is on the pair's box there: hidden in cam1. f2: cam1's truth has no ball and cam2's
+    ball is somewhere else: just false. f3: both pictures have their ball. f4: not a pair."""
+    t2 = np.arange(6) * 0.1
+    times = {"cam1": t2 + 0.02, "cam2": t2}
+    how = np.array([-1, 0, 0, 0, 2, -1])
+    own = np.full((2, 6, 5), np.nan)
+    own[0, 1:5], own[1, 1:5] = (10, 10, 20, 20, 0.5), (50, 50, 60, 60, 0.9)
+    at = {f"cam{c}_f{k}_t{k}.jpg": k for c in (1, 2) for k in (1, 2, 3, 4)}
+    gt = {"cam2_f1_t1.jpg": (50, 50, 60, 60), "cam2_f2_t2.jpg": (200, 200, 210, 210),
+          "cam1_f3_t3.jpg": (10, 10, 20, 20), "cam2_f3_t3.jpg": (50, 50, 60, 60), "cam2_f4_t4.jpg": (50, 50, 60, 60)}
+    none, there = path.hidden(at, times, t2, 0.02, how, own, gt, {})
+    assert none == ["cam1_f1_t1.jpg", "cam1_f2_t2.jpg"] and there == ["cam1_f1_t1.jpg"]
+
+
 def test_a_gap_of_a_few_frames_is_filled_straight_between_and_a_longer_one_is_not():
     """30 frames a second, the ball rolls along x at 3 m/s. Three frames without a place (0.13 s from place to
     place) are filled on the line; twelve (0.43 s) are not; and a short gap whose ends no ball joins (20 m in
