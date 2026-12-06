@@ -104,3 +104,20 @@ def test_a_camera_carried_to_another_spot_is_left_for_an_anchor_by_hand(recordin
             self.a, self.b = town, shift
     out = chain.chain(Carried(), {**result, "segments": [dict(s) for s in result["segments"]]}, 20.0, log=lambda *_: None)
     assert [s["source"] for s in out["segments"]] == ["manual", "unresolved"]
+
+
+def test_a_stretch_that_is_redone_loses_its_court_and_gets_the_neighbours(recording):
+    """--redo: the second stretch has a court that is 12 px beside its place; forgotten, it is carried over again."""
+    spec, G, M, src, result = recording
+    good = np.linalg.inv(M @ np.linalg.inv(np.array(result["segments"][0]["H_near"])))
+    aside = good @ np.array([[1.0, 0, -12.0], [0, 1, 0], [0, 0, 1]])
+    res = {**result, "segments": [dict(result["segments"][0]), {"t0": 100.0, "t1": 200.0, "source": "manual", "H_near": aside.tolist(),
+                                                               "H_far": aside.tolist(), "score": 0.5, "shift": [0.0, 0.0], "drift": [[150.0, 0.0, 0.0]]}]}
+    gone = chain.forget(res, [150.0])
+    assert len(gone) == 1 and gone[0] is res["segments"][1] and gone[0]["source"] == "unresolved" and gone[0]["H_near"] is None
+    assert "drift" not in gone[0] and chain.forget(res, [150.0]) == [] and res["segments"][0]["source"] == "manual"
+    out = chain.chain(src, res, 20.0, log=lambda *_: None)
+    new = [s for s in out["segments"] if s.get("via") == "features"]
+    pts = np.array([[-17.0, -8.0], [-12.0, 0.0], [-5.0, 6.0], [-1.0, -5.0]])
+    px = cv2.perspectiveTransform(project(G, pts)[0][None], M)
+    assert len(new) == 1 and np.linalg.norm(cv2.perspectiveTransform(px, np.array(new[0]["H_near"]))[0] - pts, axis=1).max() < 0.2
