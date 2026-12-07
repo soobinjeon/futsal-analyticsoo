@@ -450,8 +450,8 @@ def run_link(ctx: Ctx) -> dict:
     run(ctx, nice + [PY, "research/inview/look.py", d / "head_a.npz", P / "bridge_model.json", *runs], env=env, share=(0, 0.3))
     run(ctx, nice + [PY, "research/inview/look.py", d / "head_b.npz", P / "bridge_model_g1b.json", *runs, "--head", d / "head_a.npz"],
         env=env, share=(0.3, 0.6))
-    run(ctx, nice + [PY, "research/inview/game.py", P / "bridge_model_g1b.json", d / "head_b.npz", P, R, ctx.rid, d, *cl],
-        env=env, share=(0.6, 1.0))
+    run(ctx, nice + [PY, "research/inview/game.py", P / "bridge_model_g1b.json", d / "head_b.npz", P, R, ctx.rid, d, *cl,
+                     "--court", ctx.court()], env=env, share=(0.6, 1.0))
     return done_link(ctx) or {}
 
 

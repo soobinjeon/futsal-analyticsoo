@@ -313,3 +313,95 @@ def test_run_cancels_a_silent_program(tmp_path):
     assert code == 1 and seen == [0.75] and "k=1" not in [x for x in (tmp_path / "t.log").read_text().splitlines() if not x.startswith("$")]
     with pytest.raises(RuntimeError, match="종료 코드 1"):
         S.run(ctx, [sys.executable, "-c", "import sys; sys.exit(1)"])
+
+
+def game_results(db, tmp_path, rid="g1"):
+    """A recording with one game (10-90 s on cam1's clock, cam2 = cam1 - 5 s) and a linker's and ball path's
+    output: person 2 is seen 10-50 s and person 3 from 50 s at the same spot (one person, two numbers); person 4
+    stands elsewhere while 1 runs (two people); the ball has no place from 45 to 75 s on cam1's clock."""
+    db.add_recording(rid, None, "2026-12-03")
+    db.update_recording(rid, offset_s=5.0)
+    for cam in (1, 2):
+        db.link_video(rid, cam, 1, __import__("pathlib").Path(video_file(tmp_path, f"{rid}_{cam}.mp4")))
+    db.set_games(rid, [{"start_s": 10, "end_s": 90}], confirmed=True, source="person")
+    folder = db.rec_dir(rid)
+    (folder / "ball").mkdir(parents=True)
+    t2 = np.arange(0, 100, 1 / 30)
+    xyz = np.c_[np.linspace(0, 40, len(t2)), np.full(len(t2), 10.0), np.zeros(len(t2))]
+    xyz[(t2 + 5 > 45) & (t2 + 5 < 75)] = np.nan
+    box = np.tile([100.0, 100, 110, 110, 0.9], (len(t2), 1))
+    np.savez(folder / "ball" / "path.npz", frame=np.arange(len(t2)), t=t2, xyz=xyz, how=np.zeros(len(t2), int),
+             box1=box, box2=box, shift=np.float64(5.0))
+    n = 800                                                # 10 a second from 10 s
+    t = 10 + np.arange(n) / 10
+    none = [None] * n
+    x1 = (5 + 10 * np.sin(t / 10)).round(2).tolist()
+    x2 = [20.0 if v < 50 else None for v in t]
+    x3 = [20.1 if v >= 50 else None for v in t]
+    players = [{"id": 1, "x": x1, "y": [5.0] * n}, {"id": 2, "x": x2, "y": [10.0 if v < 50 else None for v in t]},
+               {"id": 3, "x": x3, "y": [10.0 if v >= 50 else None for v in t]}, {"id": 4, "x": [30.0] * n, "y": [15.0] * n}]
+    for p in players:
+        p.update(team="?", name=f"사람 {p['id']}", stats={})
+    d = folder / "games" / "1" / "people"
+    d.mkdir(parents=True)
+    (d / "tracks.json").write_text(json.dumps({"version": 1, "court": {"length": 40.0, "width": 20.0}, "fps": 10.0,
+                                               "start": 10.0, "n_frames": n, "players": players}))
+    ks = np.arange(n)
+    who = np.where(t < 50, 2, 3)
+    kp = np.zeros((n, 23, 3), np.float32)
+    kp[:, :, 0], kp[:, :, 1], kp[:, :, 2] = 500, 300, 0.9
+    np.savez(d / "joints.npz", people=np.array([1, 2, 3, 4]), start=np.float64(10.0), rate=np.float64(10.0),
+             cam1_person=who, cam1_k=ks, cam1_t=t, cam1_kp=kp, cam1_vis=np.ones((n, 23), np.int8),
+             cam2_person=who, cam2_k=ks, cam2_t=t - 5.0, cam2_kp=kp, cam2_vis=np.ones((n, 23), np.int8))
+    del none
+
+
+def test_game_bundle_review_and_edits(env):
+    from service.web import bundle
+    tmp_path, make = env
+    c = make()
+    db = c.app.state.db
+    game_results(db, tmp_path)
+    out = bundle.build(S.Ctx(db, "g1", 1, "bundle", tmp_path / "b.log"))
+    assert set(out) == {"manifest", "people", "ball", "stats", "issues"}
+    stats = json.loads((db.rec_dir("g1") / "games" / "1" / "stats.json").read_text())
+    assert stats["ball"]["placed"] == pytest.approx(50 / 80, abs=0.03)
+    B = "/api/recordings/g1/games/1"
+    r = c.get(B + "/review").json()
+    assert [p["id"] for p in r["people"]] == [1, 2, 3, 4] and r["offset"] == 5.0
+    tl = c.get(B + "/timeline").json()
+    assert [i["kind"] for i in tl["issues"]] == ["ball_gap"] and tl["issues"][0]["t0"] == pytest.approx(45, abs=1.5)
+    assert tl["people"]["2"] == [[10.0, 50.0]] and tl["ball"][0][0] == 10.0
+    w = c.get(B + "/data", params={"from": 20, "to": 30}).json()
+    assert len(w["people"]["x"][0]) == 100 and len(w["ball"]["t"]) == 300
+    assert w["joints"]["cam1"]["t"][0] == pytest.approx(20.0) and w["joints"]["cam2"]["t"][0] == pytest.approx(20.0)
+    assert set(w["joints"]["cam1"]["person"]) == {2} and len(w["joints"]["cam1"]["kp"][0]) == 46
+    assert c.get(B + "/data", params={"from": 30, "to": 20}).status_code == 400
+
+    bad = c.post(B + "/edits", json={"kind": "merge", "payload": {"a": 1, "b": 4}})
+    assert bad.status_code == 409 and "같은 시각에" in bad.json()["detail"]
+    r = c.post(B + "/edits", json={"kind": "merge", "payload": {"a": 2, "b": 3}}, headers={"X-Author": "a"}).json()
+    assert [p["id"] for p in r["people"]] == [1, 2, 4] and r["edits"][0]["author"] == "a"
+    assert c.get(B + "/timeline").json()["people"]["2"] == [[10.0, 90.0]]
+    w = c.get(B + "/data", params={"from": 55, "to": 60}).json()
+    assert set(w["joints"]["cam1"]["person"]) == {2}                       # the joints follow the merge
+    r = c.post(B + "/edits", json={"kind": "split", "payload": {"person": 1, "t": 50}}).json()
+    new = [p["id"] for p in r["people"] if p["new"]]
+    assert len(new) == 1 and new[0] > 10000
+    r = c.post(B + "/edits", json={"kind": "swap", "payload": {"a": 2, "b": 4, "t": 60}}).json()
+    w = c.get(B + "/data", params={"from": 70, "to": 71}).json()
+    ids = w["people"]["ids"]
+    assert w["people"]["x"][ids.index(2)][0] == 30.0 and w["people"]["x"][ids.index(4)][0] == pytest.approx(20.1)
+    r = c.delete(B + "/edits/last").json()
+    assert len(r["edits"]) == 2
+    w = c.get(B + "/data", params={"from": 70, "to": 71}).json()
+    assert w["people"]["x"][w["people"]["ids"].index(4)][0] == 30.0      # the swap undone
+    r = c.post(B + "/edits", json={"kind": "ball", "payload": {"t0": 20, "t1": 30}}).json()
+    assert c.get(B + "/data", params={"from": 20, "to": 30}).json()["ball"]["t"] == []
+    pid = c.post("/api/players", json={"name": "김선수"}).json()["id"]
+    r = c.put(B + "/people/2", json={"player_id": pid, "team": "A"}).json()
+    p2 = next(p for p in r["people"] if p["id"] == 2)
+    assert p2["player_id"] == pid and p2["team"] == "A"
+    assert c.put(B + "/people/99", json={"team": "A"}).status_code == 404
+    assert c.post(B + "/reviewed", json={"reviewed": True}).json()["game"]["reviewed"] is True
+    assert c.get("/api/recordings/g1/games/2/review").status_code == 404

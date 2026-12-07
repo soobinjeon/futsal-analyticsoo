@@ -197,7 +197,7 @@ function renderGameCards() {
     return `<div style="border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:4px">
       <div class="kv"><b style="font-weight:700;text-align:left">${esc(g.name)}</b><span class="small muted">${fmtClock(g.start_s)} – ${fmtClock(g.end_s)} · ${fmtDur(g.end_s - g.start_s)}</span></div>
       <div class="small muted">${st.length ? `단계 ${done}/${st.length} 끝` : g.confirmed ? '사람 단계 기다림' : '구간 확정 전'}${g.reviewed ? ' · 확인 끝' : ''}</div>
-      ${bundle && bundle.status === 'done' ? '<span class="small muted">경기 확인 화면은 다음 단계에서 만듭니다</span>' : ''}</div>`;
+      ${bundle && ['done', 'stale'].includes(bundle.status) ? `<a class="btn mini" style="align-self:flex-start" href="/review.html?id=${encodeURIComponent(rec.id)}&g=${g.n}">경기 확인 열기</a>` : ''}</div>`;
   }).join('') || '<div class="small muted">경기 구간이 정해지면 여기에 경기가 나옵니다.</div>';
 }
 
