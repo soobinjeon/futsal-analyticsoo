@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>촬영 · 풋살 분석</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><script src="/app.js"></script></head>
+<body>
+<main>
+  <div class="crumb"><a href="/recordings.html">촬영</a> <span id="crumb"></span></div>
+  <div class="row base">
+    <h1 id="title">…</h1><div class="muted" id="sub"></div><span id="use"></span>
+    <div class="row push" style="gap:8px">
+      <select id="mode" style="width:auto;min-height:36px;font-size:13px" title="사람의 확인을 기다릴지">
+        <option value="stop">확인마다 멈춤</option><option value="auto">끝까지 자동</option></select>
+      <button class="btn" id="stop">모두 멈춤</button>
+      <button class="btn primary" id="run">처리 시작</button>
+    </div>
+  </div>
+  <div id="statebar" class="row small"></div>
+
+  <section class="steps" id="stages"></section>
+
+  <section class="card" id="games">
+    <div class="row" style="gap:12px"><h2>경기 구간</h2><span id="gstate"></span><span class="small muted" id="gnote"></span></div>
+    <div>
+      <div class="timeline" id="timeline"></div>
+      <div class="ticks" id="ticks"></div>
+      <div class="small muted" style="margin-top:4px">시각은 카메라 1 영상의 시각입니다 (시:분:초).</div>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="tight" style="min-width:760px">
+        <thead><tr><th style="width:200px">이름</th><th style="width:130px">시작</th><th style="width:130px">끝</th><th>길이</th><th style="width:150px">종류</th><th>근거</th><th></th></tr></thead>
+        <tbody id="grows"></tbody>
+      </table>
+    </div>
+    <div class="row" style="gap:12px">
+      <button class="btn" id="gadd">구간 더하기</button>
+      <button class="btn" id="greset" hidden>고친 것 버리기</button>
+      <span class="small muted">ID는 한 경기 안에서만 이어집니다. 한 시간 가까운 구간은 팀을 바꾼 곳에서 나누십시오.</span>
+      <button class="btn push" id="gsave">저장만</button>
+      <button class="btn primary" id="gconfirm">확정하고 사람 처리 시작</button>
+    </div>
+  </section>
+
+  <section class="row" style="align-items:stretch;gap:20px">
+    <div class="card" style="flex:1 1 420px" id="mapping">
+      <div class="row" style="gap:12px"><h2>매핑</h2><span id="mstate"></span></div>
+      <div class="kv"><span>두 영상의 시간 차 (카메라 1 − 카메라 2)</span><b id="moffset"></b></div>
+      <div class="row" style="gap:8px">
+        <input id="offin" type="number" step="0.001" style="width:160px" aria-label="시간 차 (초)">
+        <button class="btn" id="offsave">시간 차 바꾸기</button><button class="btn" id="offreset">sync.json 값으로</button>
+      </div>
+      <div class="kv"><span>카메라 1</span><b id="mcam1"></b></div>
+      <div class="kv"><span>카메라 2</span><b id="mcam2"></b></div>
+      <div class="overlays" id="overlays"></div>
+      <div class="row"><button class="btn primary" id="approve" hidden>보정 후보 승인</button>
+        <span class="small muted" id="mnote"></span></div>
+    </div>
+    <div class="card" style="flex:1 1 380px">
+      <h2>경기</h2>
+      <div id="gamecards" class="grid"></div>
+    </div>
+  </section>
+</main>
+<script>
+header('recordings');
+const rid = qs('id');
+const URL_REC = `/api/recordings/${encodeURIComponent(rid)}`;
+let rec = null, stageInfo = null, draft = null, dirty = false;
+const GATE_LINK = { mapping_ok: '#mapping', games_ok: '#games' };
+const STATE_WORD = { upload: '영상을 다 올려야 시작할 수 있습니다', new: '아직 시작하지 않았습니다', stopped: '멈춰 있습니다' };
+
+function stepLine(s) {
+  const [word, color] = STATUS[s.status] || [s.status, '#56605A'];
+  const gate = s.device === 'gate';
+  const time = s.status === 'running'
+    ? `${s.progress !== null && s.progress !== undefined ? Math.round(s.progress * 100) + ' % · ' : ''}${fmtDur(s.elapsed)}`
+    : s.elapsed ? fmtDur(s.elapsed) : '';
+  const acts = [];
+  if (s.attempt > 0 && !gate) acts.push(`<button class="btn mini" data-log="${esc(s.job)}" data-title="${esc(s.label)}">기록</button>`);
+  if (!gate && ['done', 'failed', 'stale', 'todo'].includes(s.status)) acts.push(`<button class="btn mini" data-rerun="${esc(s.job)}" data-label="${esc(s.label)}">다시</button>`);
+  if (!gate && ['running', 'queued'].includes(s.status)) acts.push(`<button class="btn mini danger" data-cancel="${esc(s.job)}">멈춤</button>`);
+  if (gate && s.status === 'waiting') acts.push(`<a class="btn mini warn" href="${GATE_LINK[s.stage]}">확인하러 가기</a>`);
+  return `<div class="item"><div class="l"><span>${s.game ? `경기 ${s.game} · ` : ''}${esc(s.label)}</span><span style="color:${color};font-weight:500">${word}</span></div>
+    ${s.status === 'running' ? `<div class="prog"><i style="width:${Math.round((s.progress || 0) * 100)}%"></i></div>` : ''}
+    ${time ? `<span class="muted">${time}</span>` : ''}
+    ${s.error ? `<span class="err-text">${esc(s.error)}</span>` : s.message && s.status !== 'done' ? `<span class="muted">${esc(s.message)}</span>` : ''}
+    ${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}</div>`;
+}
+
+function renderStages() {
+  const border = { done: '#DDE3DE', running: '#5B8DEF', waiting: '#E8833A', failed: '#D64545', stale: '#E8C33A', queued: '#A9C4F5', todo: '#DDE3DE' };
+  const steps = rec.steps;
+  $('#stages').innerHTML = rec.groups.map(g => {
+    const mine = steps.filter(s => s.group === g.group).sort((a, b) => a.game - b.game || stageInfo.order.indexOf(a.stage) - stageInfo.order.indexOf(b.stage));
+    const [word, color] = STATUS[g.status] || [g.status, '#56605A'];
+    const planned = stageInfo.stages.filter(s => s.group === g.group);
+    const empty = !mine.length ? `<div class="small muted">${planned.map(s => esc(s.label)).join(' · ')}${planned[0] && planned[0].scope === 'game' ? ' (경기마다)' : ''}</div>` : '';
+    return `<div class="stage" style="border-color:${border[g.status] || '#DDE3DE'}"><div class="st"><b>${esc(g.group)}</b><span class="small" style="color:${color};font-weight:500">${word}</span></div>
+      ${empty}${mine.map(stepLine).join('')}</div>`;
+  }).join('');
+}
+
+function renderHead() {
+  const v = rec.venue;
+  document.title = `${rec.title || fmtDate(rec.date)} · 풋살 분석`;
+  $('#crumb').textContent = `/ ${rec.title || fmtDate(rec.date)}`;
+  $('#title').textContent = rec.title || `${fmtDate(rec.date)} 촬영`;
+  $('#sub').innerHTML = [rec.id, v ? `${esc(v.name)} · ${v.length} × ${v.width} m` : '<a href="/new.html?id=' + encodeURIComponent(rec.id) + '">구장 고르기</a>',
+    fmtDur(rec.length_s), `<a href="/new.html?id=${encodeURIComponent(rec.id)}">영상·정보</a>`].join(' · ');
+  $('#use').innerHTML = usePill(rec.use);
+  if (document.activeElement !== $('#mode')) $('#mode').value = rec.mode;
+  const busy = rec.steps.some(s => ['running', 'queued', 'waiting'].includes(s.status));
+  $('#stop').hidden = !busy;
+  $('#run').textContent = rec.steps.length ? '처리 계속' : '처리 시작';
+  $('#run').disabled = rec.state === 'upload';
+  const word = STATE_WORD[rec.state];
+  $('#statebar').innerHTML = `<span style="font-weight:700;color:${STATE_COLOR[rec.state] || '#56605A'}">${esc(rec.label)}</span>` +
+    (word ? `<span class="muted">${word}</span>` : '') + (rec.todo ? `<span class="pill wait">할 일: ${esc(rec.todo)}</span>` : '');
+}
+
+// ---- games ----
+function gamesFromRec() { return rec.games.map(g => ({ n: g.n, name: g.name, kind: g.kind, start_s: g.start_s, end_s: g.end_s, source: g.source, confirmed: g.confirmed })); }
+
+function renderGames() {
+  if (!dirty) draft = gamesFromRec();
+  const gate = rec.steps.find(s => s.stage === 'games_ok' && s.game === 0);
+  const confirmed = draft.length && rec.games.length && rec.games.every(g => g.confirmed) && !dirty;
+  $('#gstate').innerHTML = dirty ? '<span class="pill wait">고치는 중</span>' : gate && gate.status === 'waiting' ? '<span class="pill wait">확인 대기</span>'
+    : confirmed ? '<span class="pill train">확정</span>' : draft.length ? '<span class="pill">후보</span>' : '';
+  $('#gnote').textContent = !draft.length ? '공 경로가 나오면 60초 넘게 공이 없던 곳을 쉬는 시간으로 본 후보가 생깁니다. 직접 더해도 됩니다.'
+    : '공 경로가 60초 넘게 끊긴 곳을 쉬는 시간으로 본 후보입니다.';
+  $('#greset').hidden = !dirty;
+  $('#gconfirm').disabled = !!confirmed || !draft.length;
+  $('#gconfirm').textContent = confirmed ? '확정됨' : '확정하고 사람 처리 시작';
+  const total = Math.max(rec.length_s || 0, ...draft.map(g => g.end_s), 1);
+  $('#timeline').innerHTML = draft.map(g => {
+    const cls = g.kind === 'skip' ? 'skip' : (g.confirmed && !dirty ? '' : 'unconfirmed');
+    return `<div class="seg ${cls}" style="left:${100 * g.start_s / total}%;width:${100 * (g.end_s - g.start_s) / total}%" title="${esc(g.name || '')}">${esc(g.name || '')} · ${fmtDur(g.end_s - g.start_s)}</div>`;
+  }).join('');
+  const n = 5;
+  const tick = t => total >= 3600 ? fmtClock(t).replace(/:\d\d$/, '') : fmtClock(t).replace(/^0:/, '');
+  $('#ticks').innerHTML = Array.from({ length: n + 1 }, (_, i) => `<span>${tick(total * i / n)}</span>`).join('');
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#grows')) return;
+  $('#grows').innerHTML = draft.map((g, i) => `<tr>
+    <td><input type="text" value="${esc(g.name || '')}" data-i="${i}" data-k="name" aria-label="구간 이름"></td>
+    <td><input type="text" value="${fmtClock(g.start_s)}" data-i="${i}" data-k="start_s" aria-label="시작"></td>
+    <td><input type="text" value="${fmtClock(g.end_s)}" data-i="${i}" data-k="end_s" aria-label="끝"></td>
+    <td>${fmtDur(g.end_s - g.start_s)}</td>
+    <td><select data-i="${i}" data-k="kind" aria-label="종류"><option value="game"${g.kind === 'game' ? ' selected' : ''}>경기</option><option value="skip"${g.kind === 'skip' ? ' selected' : ''}>분석 안 함</option></select></td>
+    <td class="small muted">${esc(g.source || '사람')}</td>
+    <td><button class="btn mini danger" data-gdel="${i}">빼기</button></td></tr>`).join('') ||
+    '<tr><td colspan="7" class="muted small">구간이 없습니다</td></tr>';
+  $('#grows').querySelectorAll('[data-k]').forEach(inp => inp.onchange = () => {
+    const g = draft[+inp.dataset.i], k = inp.dataset.k;
+    if (k === 'start_s' || k === 'end_s') {
+      const v = parseClock(inp.value);
+      if (isNaN(v)) { toast('시각은 시:분:초 또는 초로 넣으십시오', true); inp.value = fmtClock(g[k]); return; }
+      g[k] = v;
+    } else g[k] = inp.value;
+    g.source = '사람'; dirty = true; renderGames();
+  });
+  $('#grows').querySelectorAll('[data-gdel]').forEach(b => b.onclick = () => { draft.splice(+b.dataset.gdel, 1); dirty = true; renderGames(); });
+}
+
+async function saveGames(confirm) {
+  const games = draft.map(g => ({ n: g.n, name: g.name || null, kind: g.kind, start_s: g.start_s, end_s: g.end_s }));
+  const ok = await attempt(() => PUT(URL_REC + '/games', { games, confirm }), confirm ? '확정했습니다. 경기마다 사람 단계가 시작됩니다' : '저장했습니다');
+  if (ok !== undefined) { dirty = false; load(); }
+}
+
+// ---- mapping ----
+async function renderMapping() {
+  let m;
+  try { m = await GET(URL_REC + '/mapping'); } catch (e) { return; }
+  const word = { tracked: '경기 전체 보정됨', candidate: '자동 후보 (승인 전)', none: '아직 없음' };
+  $('#mstate').innerHTML = m.waiting ? '<span class="pill wait">확인 대기</span>' : m.approved ? '<span class="pill train">승인됨</span>' : '';
+  const src = m.offset_set ? '직접 넣은 값' : m.sync ? (m.sync.audio_offset_s ? '공으로 잰 값 (sync.json)' : 'sync.json') : '아직 없음';
+  $('#moffset').textContent = `${m.offset.toFixed(4)} 초 · ${src}`;
+  if (document.activeElement !== $('#offin')) $('#offin').value = m.offset.toFixed(4);
+  $('#mcam1').textContent = word[m.cameras.cam1.state];
+  $('#mcam2').textContent = word[m.cameras.cam2.state];
+  const ov = [1, 2].filter(c => m.cameras['cam' + c].overlay);
+  const key = ov.join(',') + m.cameras.cam1.state + m.cameras.cam2.state;
+  if ($('#overlays').dataset.key !== key) {
+    $('#overlays').dataset.key = key;
+    $('#overlays').innerHTML = ov.map(c => `<figure style="margin:0"><img src="${URL_REC}/overlay/${c}?k=${Date.now()}" alt="카메라 ${c}의 자동 보정 후보: 코트 선을 겹친 그림"><figcaption class="small muted">카메라 ${c}: 빨간 선이 코트의 흰 선 위에 있으면 승인</figcaption></figure>`).join('');
+  }
+  $('#approve').hidden = !m.waiting;
+  $('#mnote').textContent = m.waiting ? '두 그림의 선이 맞으면 승인하십시오. 틀리면 수동 보정이 필요합니다 (다음 단계에서 만드는 화면).' : '';
+}
+
+function renderGameCards() {
+  const games = rec.games.filter(g => g.kind === 'game');
+  $('#gamecards').innerHTML = games.map(g => {
+    const st = rec.steps.filter(s => s.game === g.n);
+    const done = st.filter(s => s.status === 'done').length;
+    const bundle = st.find(s => s.stage === 'bundle');
+    return `<div style="border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:4px">
+      <div class="kv"><b style="font-weight:700;text-align:left">${esc(g.name)}</b><span class="small muted">${fmtClock(g.start_s)} – ${fmtClock(g.end_s)} · ${fmtDur(g.end_s - g.start_s)}</span></div>
+      <div class="small muted">${st.length ? `단계 ${done}/${st.length} 끝` : g.confirmed ? '사람 단계 기다림' : '구간 확정 전'}${g.reviewed ? ' · 확인 끝' : ''}</div>
+      ${bundle && bundle.status === 'done' ? '<span class="small muted">경기 확인 화면은 다음 단계에서 만듭니다</span>' : ''}</div>`;
+  }).join('') || '<div class="small muted">경기 구간이 정해지면 여기에 경기가 나옵니다.</div>';
+}
+
+async function load() {
+  try { rec = await GET(URL_REC); } catch (e) { $('#title').textContent = e.message; return; }
+  renderHead(); renderStages(); renderGames(); renderGameCards(); renderMapping();
+}
+
+document.addEventListener('click', async e => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.dataset.log) showLog(t.dataset.log, t.dataset.title);
+  if (t.dataset.cancel) { await attempt(() => POST(`/api/jobs/${encodeURIComponent(t.dataset.cancel)}/cancel`), '멈추는 중'); load(); }
+  if (t.dataset.rerun) {
+    const follow = confirm(`"${t.dataset.label}"을 다시 돌립니다.\n\n뒤 단계도 함께 다시 돌릴까요? (확인: 함께 / 취소: 이 단계만, 뒤 단계는 "다시 필요"로 표시)`);
+    await attempt(() => POST(`/api/jobs/${encodeURIComponent(t.dataset.rerun)}/rerun`, { follow }), '차례에 넣었습니다');
+    load();
+  }
+});
+$('#run').onclick = async () => { await attempt(() => POST(URL_REC + '/run', { mode: $('#mode').value }), '처리를 차례에 넣었습니다'); load(); };
+$('#stop').onclick = async () => { if (confirm('이 촬영의 모든 작업을 멈출까요? (끝난 결과는 남습니다)')) { await attempt(() => POST(URL_REC + '/stop'), '멈추는 중'); load(); } };
+$('#mode').onchange = async () => { await attempt(() => PATCH(URL_REC, { mode: $('#mode').value }), '시작 방식을 바꿨습니다'); load(); };
+$('#approve').onclick = async () => { await attempt(() => POST(URL_REC + '/mapping/approve'), '승인했습니다. 코트 따라가기가 시작됩니다'); load(); };
+$('#offsave').onclick = async () => {
+  const v = parseFloat($('#offin').value);
+  if (isNaN(v)) return toast('초로 넣으십시오', true);
+  await attempt(() => PATCH(URL_REC + '/mapping', { offset_s: v }), '시간 차를 바꿨습니다. 공 경로부터 "다시 필요"입니다'); load();
+};
+$('#offreset').onclick = async () => { await attempt(() => PATCH(URL_REC + '/mapping', { offset_s: null }), 'sync.json 값으로 되돌렸습니다'); load(); };
+$('#gadd').onclick = () => {
+  const last = draft.length ? Math.max(...draft.map(g => g.end_s)) : 0;
+  const end = Math.min(last + 600, rec.length_s || last + 600);
+  draft.push({ n: null, name: '', kind: 'game', start_s: last, end_s: end > last ? end : last + 600, source: '사람' });
+  dirty = true; renderGames();
+};
+$('#greset').onclick = () => { dirty = false; renderGames(); };
+$('#gsave').onclick = () => saveGames(false);
+$('#gconfirm').onclick = () => saveGames(true);
+
+(async () => {
+  const s = await attempt(() => GET('/api/stages'));
+  stageInfo = { stages: s.stages, order: s.stages.map(x => x.key) };
+  await load();
+  if (location.hash) { const el = $(location.hash); if (el) el.scrollIntoView(); }
+  setInterval(load, 3000);
+})();
+</script>
+</body>
+</html>

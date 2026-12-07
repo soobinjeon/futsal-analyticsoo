@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>촬영 · 풋살 분석</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><script src="/app.js"></script></head>
+<body>
+<main>
+  <div class="row">
+    <h1>촬영</h1><div class="muted" id="summary"></div>
+    <a class="btn primary push" href="/new.html">새 촬영 올리기</a>
+  </div>
+  <section class="todo-box" id="todo" hidden></section>
+  <section class="card" style="padding:0;overflow-x:auto">
+    <table style="min-width:860px">
+      <thead><tr><th>촬영</th><th>구장</th><th>길이</th><th>경기</th><th style="width:260px">단계</th><th>상태</th><th>쓰임</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="7" class="muted">불러오는 중…</td></tr></tbody>
+    </table>
+  </section>
+  <div class="legend">
+    <span><i style="background:#17603D"></i>끝</span><span><i style="background:#5B8DEF"></i>도는 중</span>
+    <span><i style="background:#A9C4F5"></i>차례 기다림</span><span><i style="background:#E8833A"></i>사람 확인 대기</span>
+    <span><i style="background:#E8C33A"></i>다시 필요</span><span><i style="background:#D64545"></i>실패</span><span><i style="background:#D5DBD6"></i>아직</span>
+  </div>
+</main>
+<script>
+header('recordings');
+const TODO_LINK = { '매핑 확인': '#mapping', '경기 구간 확인': '#games', '경기 확인': '#games', '기록을 보고 다시 돌리기': '#stages', '처리 계속': '#stages' };
+
+async function load() {
+  let recs;
+  try { recs = await GET('/api/recordings'); } catch (e) { $('#rows').innerHTML = `<tr><td colspan="7" class="err-text">${esc(e.message)}</td></tr>`; return; }
+  const bytes = recs.reduce((a, r) => a + Object.values(r.videos).flat().reduce((x, f) => x + f.bytes, 0), 0);
+  $('#summary').textContent = `${recs.length}개 · 영상 ${fmtBytes(bytes)}`;
+  const todo = recs.filter(r => r.todo);
+  $('#todo').hidden = !todo.length;
+  $('#todo').innerHTML = `<div class="title">사람이 할 일 ${todo.length}</div>` + todo.map(r =>
+    `<div class="row" style="gap:12px"><span style="font-weight:500">${esc(r.title || fmtDate(r.date) + ' 촬영')}</span><span class="muted">${esc(r.label)}</span>
+     <a class="push" style="font-weight:700" href="/recording.html?id=${encodeURIComponent(r.id)}${TODO_LINK[r.todo] || ''}">${esc(r.todo)}</a></div>`).join('');
+  if (!recs.length) { $('#rows').innerHTML = '<tr><td colspan="7" class="muted">아직 촬영이 없습니다. "새 촬영 올리기"로 시작하십시오.</td></tr>'; return; }
+  $('#rows').innerHTML = recs.map(r => {
+    const files = Object.values(r.videos).flat();
+    const games = r.games.filter(g => g.kind === 'game');
+    const gtext = !games.length ? '–' : games.every(g => g.confirmed) ? `${games.length}` : `후보 ${games.length}`;
+    const v = r.venue;
+    return `<tr>
+      <td><a href="/recording.html?id=${encodeURIComponent(r.id)}" style="font-weight:700;text-decoration:none">${esc(r.title || fmtDate(r.date))}</a>
+          <div class="small muted">${esc(r.id)} · 카메라 ${Object.keys(r.videos).length}대 · ${fmtBytes(files.reduce((a, f) => a + f.bytes, 0))}</div></td>
+      <td>${v ? esc(v.name) : '<span class="muted">구장 없음</span>'}<div class="small muted">${v ? `${v.length} × ${v.width} m` : ''}</div></td>
+      <td>${fmtDur(r.length_s)}</td><td>${gtext}</td>
+      <td>${bars(r.groups)}</td>
+      <td><span style="font-weight:500;color:${STATE_COLOR[r.state] || '#56605A'}">${esc(r.label)}</span><div class="small muted">${esc(r.todo || '')}</div></td>
+      <td>${usePill(r.use)}</td></tr>`;
+  }).join('');
+}
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>
