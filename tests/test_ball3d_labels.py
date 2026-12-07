@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "research" / "ball3d"))
 _other = sys.modules.pop("game", None)                   # research/inview has a game.py too: labels needs ball3d's
@@ -137,3 +138,19 @@ def test_a_still_thing_under_the_pairing_threshold_half_of_the_time_still_stays(
     times, boxes, still = game.results_and_still([str(tmp_path / "c.csv")], pts, 0.3)
     assert {c[1:] for c in still} == {(900 // 12, 300 // 12)}
     assert [len(B) for B in boxes] == [2 if i % 3 == 0 else 1 for i in range(n)]      # the boxes are still those of 0.3 or more
+
+
+def test_games_are_the_stretches_between_long_times_without_the_ball():
+    """Ten minutes of frames: the ball's place from 10 to 200 s with holes of a few seconds, nothing for 100 s, a
+    kick-about of 20 s, nothing for 80 s, and a second game from 400 to 590 s."""
+    import games
+    t = np.arange(0, 600, 0.1)
+    placed = ((t >= 10) & (t < 200)) | ((t >= 300) & (t < 320)) | ((t >= 400) & (t < 590))
+    placed &= ~((t >= 50) & (t < 75)) & ~((t >= 450) & (t < 455))                # holes inside the games
+    found = games.games(t, placed)
+    assert len(found) == 2
+    assert found[0][0] == pytest.approx(10) and found[0][1] == pytest.approx(199.9) and found[0][2] == pytest.approx(165 / 190, abs=0.01)
+    assert found[1][0] == pytest.approx(400) and found[1][1] == pytest.approx(589.9)
+    cut = games.games(t, placed, gap_s=20.0, least_s=30.0)                        # the hole of 25 s cuts the first game
+    assert [round(g[0]) for g in cut] == [10, 75, 400]                            # (and the kick-about is still too short)
+    assert games.games(t, np.zeros(len(t), bool)) == []
