@@ -33,6 +33,7 @@ def main():
             i = a.index(k)
             opt[k], a = type(opt[k])(a[i + 1]), a[:i] + a[i + 2:]
     net, video, lab, cam, out = load(a[0]), a[1], dict(np.load(a[2])), a[3], Path(a[4])
+    assert net.offsets == (-1, 0, 1), "mine.py runs a model of three neighbouring frames (the crops it writes are those)"
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(int(opt["--seed"]))
     cap = cv2.VideoCapture(video)

@@ -1,10 +1,11 @@
 """Score the multi-frame ball model on the 11/03 ball ground truth, on the videos' own frames.
 
-    python -m training.ball.seq.score frames GT_DIR FRAMES.json VIDEO1 VIDEO2 CACHE_DIR
+    python -m training.ball.seq.score frames GT_DIR FRAMES.json VIDEO1 VIDEO2 CACHE_DIR [--reach 1]
     python -m training.ball.seq.score MODEL.pt GT_DIR CACHE_DIR [--out metrics.json] [--boxes BOXES.csv]
 
 frames  cuts, for every ground-truth picture, the video's frame it is (research/ball3d/clip_frames.py's FRAMES.json)
-        and the frames before and after it: CACHE_DIR/<cam>.npy (pictures, 3, h, w, 3) and <cam>.json (the files).
+        and the REACH frames before and after it: CACHE_DIR/<cam>.npy (pictures, 2 REACH + 1, h, w, 3) and <cam>.json
+        (the files). A model with frames further away than one step (model.py: offsets) needs a larger REACH.
 The second form runs the model on those and counts as training.ball.eval does (a box at IoU >= 0.3 with the
 picture's ball is a hit, any other box is false, boxes on the parked spare balls are left out), for a row of
 thresholds and for the threshold stored with the model (chosen on the 10/8 validation crops, not here).
@@ -23,7 +24,7 @@ THRESHOLDS = (0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6)
 CAMS = ("cam1", "cam2")
 
 
-def cut_frames(gt_dir: Path, table: dict, videos: list, cache: Path) -> None:
+def cut_frames(gt_dir: Path, table: dict, videos: list, cache: Path, reach: int = 1) -> None:
     import cv2
     files, _ = score.load_gt(gt_dir)
     cache.mkdir(parents=True, exist_ok=True)
@@ -32,19 +33,22 @@ def cut_frames(gt_dir: Path, table: dict, videos: list, cache: Path) -> None:
         at = [table[cam][int(f.split("_")[1][1:])] for f in mine]        # 11/03: a result is a frame
         cap = cv2.VideoCapture(video)
         h, w = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        out = np.lib.format.open_memmap(cache / f"{cam}.npy", "w+", np.uint8, (len(mine), 3, h, w, 3))
-        need = {k + d: (i, d + 1) for i, k in enumerate(at) for d in (-1, 0, 1)}
+        out = np.lib.format.open_memmap(cache / f"{cam}.npy", "w+", np.uint8, (len(mine), 2 * reach + 1, h, w, 3))
+        need = {}                                                    # a frame can be a neighbour of several pictures
+        for i, k in enumerate(at):
+            for d in range(-reach, reach + 1):
+                need.setdefault(k + d, []).append((i, d + reach))
         idx, got = 0, 0
         while idx <= max(need) and cap.grab():
             if idx in need:
                 ok, img = cap.retrieve()
                 if ok:
-                    i, j = need[idx]
-                    out[i, j] = img
+                    for i, j in need[idx]:
+                        out[i, j] = img
                     got += 1
             idx += 1
         out.flush()
-        (cache / f"{cam}.json").write_text(json.dumps({"files": mine, "frames": at}))
+        (cache / f"{cam}.json").write_text(json.dumps({"files": mine, "frames": at, "reach": reach}))
         print(f"{cam}: {len(mine)} pictures, {got} of {len(need)} frames read", flush=True)
 
 
@@ -87,7 +91,11 @@ def line(t: dict) -> str:
 def main():
     a = sys.argv[1:]
     if a[0] == "frames":
-        cut_frames(Path(a[1]), json.loads(Path(a[2]).read_text()), a[3:5], Path(a[5]))
+        reach = 1
+        if "--reach" in a:
+            i = a.index("--reach")
+            reach, a = int(a[i + 1]), a[:i] + a[i + 2:]
+        cut_frames(Path(a[1]), json.loads(Path(a[2]).read_text()), a[3:5], Path(a[5]), reach)
         return
     import torch
 
@@ -104,10 +112,12 @@ def main():
     parked = score.load_parked(gt_dir)
     pred = {}
     for cam in CAMS:
-        names = json.loads((cache / f"{cam}.json").read_text())["files"]
+        meta = json.loads((cache / f"{cam}.json").read_text())
+        names, reach = meta["files"], int(meta.get("reach", 1))
+        assert max(abs(d) for d in net.offsets) <= reach, f"the model sees frames at {net.offsets}: cut the frames again with --reach"
         x = np.load(cache / f"{cam}.npy", mmap_mode="r")
         for i, f in enumerate(names):
-            pic = torch.from_numpy(np.ascontiguousarray(x[i])).cuda()
+            pic = torch.from_numpy(np.stack([x[i, reach + d] for d in net.offsets])).cuda()
             n, h, w, _ = pic.shape
             pic = pic.permute(0, 3, 1, 2).reshape(1, n * 3, h, w).float() / 255.0 - 0.5
             pad = (-h) % 8, (-w) % 8
