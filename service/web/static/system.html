@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>시스템 · 풋살 분석</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><script src="/app.js"></script></head>
+<body>
+<main>
+  <h1>시스템</h1>
+  <section class="row" style="align-items:stretch;gap:20px">
+    <div class="card" style="flex:1 1 360px"><h2>GPU</h2><div id="gpus" class="grid"></div></div>
+    <div class="card" style="flex:1 1 360px"><h2>저장소와 모델</h2><div id="store" class="grid"></div></div>
+  </section>
+  <section class="card" style="padding:0;overflow-x:auto">
+    <div class="row" style="padding:16px 20px 0"><h2>작업 줄</h2><span class="small muted">GPU 단계는 한 번에 하나, CPU 단계는 그 곁에서 하나씩 돕니다.</span>
+      <label class="small push" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="all"> 끝난 작업도 보기</label></div>
+    <table class="tight" style="min-width:900px">
+      <thead><tr><th>촬영</th><th>단계</th><th>장비</th><th>상태</th><th>진행</th><th>시간</th><th>메모</th><th></th></tr></thead>
+      <tbody id="jobs"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+header('system');
+async function load() {
+  const [sys, jobs] = await Promise.all([attempt(() => GET('/api/system')), attempt(() => GET('/api/jobs' + ($('#all').checked ? '?all=true' : '')))]);
+  if (sys) {
+    $('#gpus').innerHTML = sys.gpus.map(g => `<div class="kv"><span>${esc(g.name)}</span><b>${esc(g.util)} % · ${fmtBytes(+g.mem_used * 1048576)} / ${fmtBytes(+g.mem_total * 1048576)} · ${esc(g.power)} W · ${esc(g.temp)} °C</b></div>`).join('')
+      || '<div class="small muted">이 서버에서 GPU를 찾지 못했습니다 (nvidia-smi 없음)</div>';
+    $('#store').innerHTML = `<div class="kv"><span>자료 폴더</span><b>${esc(sys.root)}</b></div>
+      <div class="kv"><span>남은 자리</span><b>${fmtBytes(sys.disk.free)} / ${fmtBytes(sys.disk.total)}</b></div>
+      <div class="kv"><span>공 모델</span><b class="small">${esc(sys.ball_model)}</b></div>`;
+  }
+  if (jobs) {
+    $('#jobs').innerHTML = jobs.map(j => {
+      const [word, color] = STATUS[j.status] || [j.status, '#56605A'];
+      const acts = [];
+      if (j.attempt > 0 && j.device !== 'gate') acts.push(`<button class="btn mini" data-log="${esc(j.job)}" data-title="${esc(j.recording_id)} · ${esc(j.label)}">기록</button>`);
+      if (['running', 'queued'].includes(j.status) && j.device !== 'gate') acts.push(`<button class="btn mini danger" data-cancel="${esc(j.job)}">멈춤</button>`);
+      return `<tr><td><a href="/recording.html?id=${encodeURIComponent(j.recording_id)}">${esc(j.recording_id)}</a>${j.game ? ` · 경기 ${j.game}` : ''}</td>
+        <td>${esc(j.label)}</td><td class="small">${esc(j.device === 'gate' ? '사람' : (j.device || '').toUpperCase())}</td>
+        <td style="color:${color};font-weight:500">${word}</td>
+        <td>${j.status === 'running' && j.progress !== null ? Math.round(j.progress * 100) + ' %' : ''}</td>
+        <td class="small">${j.elapsed ? fmtDur(j.elapsed) : j.queued ? ago(j.queued) : ''}</td>
+        <td class="small ${j.error ? 'err-text' : 'muted'}">${esc(j.error || j.message || '')}</td><td>${acts.join(' ')}</td></tr>`;
+    }).join('') || '<tr><td colspan="8" class="muted small">작업이 없습니다</td></tr>';
+  }
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest('button');
+  if (t && t.dataset.log) showLog(t.dataset.log, t.dataset.title);
+  if (t && t.dataset.cancel) { await attempt(() => POST(`/api/jobs/${encodeURIComponent(t.dataset.cancel)}/cancel`), '멈추는 중'); load(); }
+});
+$('#all').onchange = load;
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

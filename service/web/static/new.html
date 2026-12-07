@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>새 촬영 · 풋살 분석</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><script src="/app.js"></script></head>
+<body>
+<main class="narrow">
+  <div class="crumb"><a href="/recordings.html">촬영</a> <span>/ 새 촬영</span></div>
+  <h1>새 촬영 올리기</h1>
+  <ol class="stepper" id="stepper"><li><i>1</i>영상</li><li><i>2</i>구장</li><li><i>3</i>시작 방식</li></ol>
+
+  <section class="card" id="basic">
+    <h2>촬영</h2>
+    <div class="grid g4">
+      <div><label class="f" for="rid">이름 (폴더 이름: 영문·숫자)</label><input id="rid" type="text" placeholder="예: 1210" maxlength="40"></div>
+      <div><label class="f" for="date">날짜</label><input id="date" type="date"></div>
+      <div><label class="f" for="title">제목 (없어도 됨)</label><input id="title" type="text" placeholder="예: 화요일 저녁 경기"></div>
+      <div><label class="f" for="use">쓰임</label><select id="use"><option value="normal">일반</option><option value="train">학습에 씀</option><option value="score">채점용 (학습에 안 씀)</option></select></div>
+    </div>
+    <div class="row"><button class="btn" id="create">촬영 만들기</button><span class="small muted" id="basicnote">이름을 정하면 영상을 올릴 수 있습니다.</span></div>
+  </section>
+
+  <div class="row" style="align-items:flex-start;gap:24px">
+    <section class="card" style="flex:1 1 300px" id="videos">
+      <h2>1. 영상</h2>
+      <div id="cams"></div>
+      <div class="small muted">끊겨도 같은 파일을 다시 고르면 이어서 올립니다. 휴대폰이 녹화를 여러 파일로 나눴으면 순서대로 더하십시오.</div>
+      <details><summary class="small" style="cursor:pointer">서버에 이미 있는 파일 연결</summary>
+        <div class="grid" style="margin-top:8px">
+          <select id="lcam"><option value="1">카메라 1</option><option value="2">카메라 2</option></select>
+          <input id="lpath" type="text" placeholder="/data/futsal/videos/1210/IMG_0001.MOV">
+          <button class="btn" id="link">연결</button>
+        </div>
+      </details>
+    </section>
+    <section class="card picked" style="flex:2 1 520px" id="venuebox">
+      <h2>2. 구장</h2>
+      <div class="muted">찍은 적이 있는 구장을 고르면 그 구장의 보정에서 시작합니다.</div>
+      <div class="venues" id="venues"></div>
+      <details id="newvenue" style="border-top:1px solid var(--line2);padding-top:16px">
+        <summary style="font-weight:700;cursor:pointer">새 구장 만들기</summary>
+        <div class="grid g4" style="margin-top:12px">
+          <div class="span2"><label class="f" for="vn">구장 이름</label><input id="vn" type="text" placeholder="예: ○○ 풋살장 2번 코트"></div>
+          <div><label class="f" for="vl">길이 (m)</label><input id="vl" type="number" value="40" step="0.1"></div>
+          <div><label class="f" for="vw">폭 (m)</label><input id="vw" type="number" value="20" step="0.1"></div>
+          <div class="span2"><label style="display:flex;gap:8px;align-items:center"><input id="vm" type="checkbox"> 크기를 줄자로 쟀음</label></div>
+          <div class="span2 small muted">크기를 모르면 어림값으로 시작하고, 잰 값이 생기면 구장 화면에서 고칩니다.</div>
+        </div>
+        <div class="row" style="margin-top:12px"><button class="btn" id="mkvenue">구장 만들고 고르기</button></div>
+      </details>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>3. 시작 방식</h2>
+    <div class="row" style="gap:12px;align-items:stretch">
+      <label class="mode"><input type="radio" name="mode" value="auto" style="margin-top:4px"><span><b>끝까지 자동</b><span class="small muted">보정 후보와 경기 구간을 사람의 확인 없이 넘어갑니다. 확인은 나중에 합니다.</span></span></label>
+      <label class="mode"><input type="radio" name="mode" value="stop" checked style="margin-top:4px"><span><b>확인마다 멈춤</b><span class="small muted">코트 보정과 경기 구간에서 사람의 확인을 기다립니다. 새 구장에 권합니다.</span></span></label>
+    </div>
+    <div class="row">
+      <div class="small muted">예상: 1시간 촬영에 3~4시간 (GPU 1장, 추정값). 창을 닫아도 서버에서 계속 돕니다.</div>
+      <button class="btn primary push" id="start" disabled>처리 시작</button>
+    </div>
+  </section>
+</main>
+<script>
+header('recordings');
+const CAMNAME = { 1: '카메라 1 (왼쪽 아래 구석)', 2: '카메라 2 (오른쪽 위 구석)' };
+const CHUNK = 16 * 1024 * 1024;
+let rid = qs('id'), rec = null, venues = [], uploading = { 1: [], 2: [] };   // uploading[cam] = [{part, file, sent}]
+
+function setStepper() {
+  const lis = document.querySelectorAll('#stepper li');
+  const vidsOk = rec && rec.state !== 'upload';
+  const venueOk = rec && rec.venue_id;
+  lis[0].className = vidsOk ? 'done' : 'on';
+  lis[1].className = venueOk ? 'done' : (vidsOk ? 'on' : '');
+  lis[2].className = vidsOk && venueOk ? 'on' : '';
+  $('#start').disabled = !(rec && rec.state !== 'upload');
+}
+
+function started() { return rec && rec.steps.some(s => s.stage === 'join' && ['done', 'running'].includes(s.status)); }
+
+function renderCams() {
+  const box = $('#cams');
+  if (!rec) { box.innerHTML = '<div class="muted small">먼저 위에서 촬영을 만드십시오.</div>'; return; }
+  const locked = started();
+  $('#videos details').hidden = locked;
+  box.innerHTML = [1, 2].map(cam => {
+    const parts = rec.videos['cam' + cam] || [];
+    const rows = parts.map(p => {
+      const up = uploading[cam].find(u => u.part === p.part);
+      const total = up ? up.file.size : p.bytes;
+      const sent = up ? up.sent : p.bytes;
+      const pct = total ? Math.floor(100 * sent / total) : 0;
+      const state = p.complete ? (p.uploaded ? '올림 끝' : '연결됨') : up ? `${pct} %` : '멈춤 (같은 파일을 다시 고르면 이어 올림)';
+      return `<div style="display:flex;flex-direction:column;gap:4px">
+        <div class="kv small"><span>${parts.length > 1 ? `${p.part}. ` : ''}${esc(p.name)} · ${fmtBytes(p.complete ? p.bytes : total)}${!p.complete && total ? ` 중 ${fmtBytes(sent)}` : ''}</span>
+          <span style="color:${p.complete ? '#17603D' : '#1E3F8F'}">${state}</span></div>
+        <div class="prog ${p.complete ? 'done' : ''}"><i style="width:${p.complete ? 100 : pct}%"></i></div>
+        ${p.complete || up ? '' : `<button class="btn mini danger" data-del="${cam}:${p.part}" style="align-self:flex-start">이 파일 지우기</button>`}</div>`;
+    }).join('');
+    return `<div style="display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--line2)">
+      <div style="font-weight:500">${CAMNAME[cam]}</div>${rows || '<div class="small muted">아직 없음</div>'}
+      ${locked ? '' : `<label class="drop" data-cam="${cam}">${parts.length ? '파일 더하기 (끊긴 녹화의 다음 파일)' : '파일 고르기 또는 여기로 끌어 놓기'}<input type="file" accept="video/mp4,video/quicktime,.mp4,.mov" multiple hidden data-cam="${cam}"></label>`}</div>`;
+  }).join('');
+  box.querySelectorAll('input[type=file]').forEach(inp => inp.onchange = () => addFiles(+inp.dataset.cam, [...inp.files]));
+  box.querySelectorAll('.drop').forEach(d => {
+    d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
+    d.ondragleave = () => d.classList.remove('over');
+    d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); addFiles(+d.dataset.cam, [...e.dataTransfer.files]); };
+  });
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    const [cam, part] = b.dataset.del.split(':');
+    if (!confirm('올리다 만 이 파일을 지울까요?')) return;
+    await attempt(() => DEL(`/api/recordings/${rid}/videos/${cam}/${part}`));
+    refresh();
+  });
+}
+
+async function addFiles(cam, files) {
+  if (!rec) { toast('먼저 촬영을 만드십시오', true); return; }
+  for (const file of files) {
+    const parts = rec.videos['cam' + cam] || [];
+    const resume = parts.find(p => !p.complete && p.name === file.name && !uploading[cam].some(u => u.part === p.part));
+    const part = resume ? resume.part : Math.max(0, ...parts.map(p => p.part), ...uploading[cam].map(u => u.part)) + 1;
+    uploading[cam].push({ part, file, sent: resume ? resume.bytes : 0 });
+    if (!resume) rec.videos['cam' + cam] = [...parts, { part, name: file.name, bytes: 0, complete: false, uploaded: true }];
+  }
+  renderCams();
+  runQueue(cam);
+}
+
+const running = { 1: false, 2: false };
+async function runQueue(cam) {
+  if (running[cam]) return;
+  running[cam] = true;
+  try {
+    while (uploading[cam].length) {
+      const u = uploading[cam][0];
+      try { await upload(cam, u); } catch (e) { toast(`카메라 ${cam}: ${e.message}`, true); uploading[cam].shift(); await refresh(); continue; }
+      uploading[cam].shift();
+      await refresh();
+    }
+  } finally { running[cam] = false; }
+}
+
+async function upload(cam, u) {
+  const url = `/api/recordings/${encodeURIComponent(rid)}/videos/${cam}/${u.part}`;
+  const head = await fetch(url, { method: 'HEAD' });
+  if (head.status === 401) { toLogin(); throw new Error('다시 들어오십시오'); }
+  let off = parseInt(head.headers.get('Upload-Offset') || '0', 10);
+  if (off > u.file.size) throw new Error('서버에 있는 것이 이 파일보다 큽니다: 다른 파일입니다');
+  let tries = 0;
+  while (off < u.file.size) {
+    const body = u.file.slice(off, off + CHUNK);
+    let r;
+    try {
+      r = await fetch(url + (off === 0 ? `?name=${encodeURIComponent(u.file.name)}` : ''), { method: 'PATCH', headers: { 'Upload-Offset': String(off) }, body });
+    } catch (e) { r = null; }
+    if (r && r.status === 401) { toLogin(); throw new Error('다시 들어오십시오'); }
+    if (!r || !r.ok) {
+      if (++tries > 8) throw new Error(r ? (await r.json()).detail : '연결이 끊겼습니다');
+      await new Promise(res => setTimeout(res, 1000 * tries));
+      const h = await fetch(url, { method: 'HEAD' });
+      off = parseInt(h.headers.get('Upload-Offset') || String(off), 10);
+      continue;
+    }
+    tries = 0;
+    off = parseInt(r.headers.get('Upload-Offset'), 10);
+    u.sent = off;
+    renderCams();
+  }
+  await POST(url + '/complete');
+}
+
+function renderVenues() {
+  $('#venues').innerHTML = venues.map(v => `<button type="button" class="venue" data-id="${esc(v.id)}" aria-pressed="${rec && rec.venue_id === v.id}">${courtIcon()}
+    <span class="t"><b>${esc(v.name)}</b><span class="small muted">${v.length} × ${v.width} m${v.size_measured ? '' : ' (추정)'}</span>
+    <span class="small muted">촬영 ${v.recordings.length}</span></span></button>`).join('') || '<div class="muted small">아직 구장이 없습니다. 아래에서 만드십시오.</div>';
+  if (!venues.length) $('#newvenue').open = true;
+  $('#venues').querySelectorAll('.venue').forEach(b => b.onclick = () => pickVenue(b.dataset.id));
+}
+
+async function pickVenue(id) {
+  if (!rec) { toast('먼저 촬영을 만드십시오', true); return; }
+  rec = await attempt(() => PATCH(`/api/recordings/${encodeURIComponent(rid)}`, { venue_id: id })) || rec;
+  const v = venues.find(x => x.id === id);
+  document.querySelector(`input[name=mode][value=${v && v.recordings.length ? 'auto' : 'stop'}]`).checked = true;
+  renderVenues(); setStepper();
+}
+
+async function refresh() {
+  if (!rid) { renderCams(); setStepper(); return; }
+  try { rec = await GET(`/api/recordings/${encodeURIComponent(rid)}`); } catch (e) { toast(e.message, true); return; }
+  $('#rid').value = rec.id; $('#rid').disabled = true;
+  $('#date').value = rec.date || ''; $('#title').value = rec.title || ''; $('#use').value = rec.use;
+  $('#create').textContent = '고친 것 저장';
+  $('#basicnote').innerHTML = `<a href="/recording.html?id=${encodeURIComponent(rec.id)}">촬영 화면 열기</a>`;
+  document.querySelector(`input[name=mode][value=${rec.mode}]`).checked = true;
+  $('#start').textContent = rec.steps.length ? '처리 계속' : '처리 시작';
+  renderCams(); renderVenues(); setStepper();
+}
+
+$('#create').onclick = async () => {
+  const body = { date: $('#date').value || null, title: $('#title').value.trim() || null, use: $('#use').value };
+  if (rec) { rec = await attempt(() => PATCH(`/api/recordings/${encodeURIComponent(rid)}`, body), '저장했습니다') || rec; return; }
+  const id = $('#rid').value.trim();
+  const made = await attempt(() => POST('/api/recordings', { id, ...body }));
+  if (!made) return;
+  rid = made.id;
+  history.replaceState(null, '', `?id=${encodeURIComponent(rid)}`);
+  refresh();
+};
+$('#link').onclick = async () => {
+  if (!rec) { toast('먼저 촬영을 만드십시오', true); return; }
+  const cam = +$('#lcam').value;
+  const part = Math.max(0, ...(rec.videos['cam' + cam] || []).map(p => p.part)) + 1;
+  if (await attempt(() => POST(`/api/recordings/${encodeURIComponent(rid)}/videos/${cam}/${part}/link`, { path: $('#lpath').value.trim() }), '연결했습니다')) {
+    $('#lpath').value = ''; refresh();
+  }
+};
+$('#mkvenue').onclick = async () => {
+  const v = await attempt(() => POST('/api/venues', { name: $('#vn').value.trim(), length: +$('#vl').value, width: +$('#vw').value, size_measured: $('#vm').checked }));
+  if (!v) return;
+  venues = await GET('/api/venues');
+  $('#newvenue').open = false;
+  if (rec) pickVenue(v.id); else renderVenues();
+};
+$('#start').onclick = async () => {
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  if (!rec.venue_id && !confirm('구장을 고르지 않았습니다. 40 × 20 m로 보고 시작할까요?')) return;
+  if (await attempt(() => POST(`/api/recordings/${encodeURIComponent(rid)}/run`, { mode }))) location.href = `/recording.html?id=${encodeURIComponent(rid)}`;
+};
+window.addEventListener('beforeunload', e => { if (uploading[1].length || uploading[2].length) { e.preventDefault(); e.returnValue = ''; } });
+
+(async () => {
+  if (!rid) $('#date').value = new Date().toISOString().slice(0, 10);
+  venues = await attempt(() => GET('/api/venues')) || [];
+  renderVenues();
+  refresh();
+})();
+</script>
+</body>
+</html>

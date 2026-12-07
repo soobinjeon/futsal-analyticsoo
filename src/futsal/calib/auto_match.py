@@ -276,7 +276,7 @@ def run(videos, match, *, approve=None, force=False, court=None, offset=None, no
                 log(f"두 카메라 시간 차: cam1 시각 = cam2 시각 {offset:+.3f} s{extra} -> {sync_path}")
                 if info.get("warning"):
                     log(f"주의: {info['warning']}")
-            except (RuntimeError, subprocess.CalledProcessError, OSError) as e:
+            except (RuntimeError, ValueError, subprocess.CalledProcessError, OSError) as e:
                 log(f"두 카메라 시간 차를 재지 못했습니다 ({e}). 나중에 --offset 초 로 다시 실행하거나 "
                       "python -m futsal.sync 결과를 futsal.pipeline.analyze --offset에 넣으세요")
 

@@ -1,10 +1,10 @@
 """Pre-label a stretch of a recording, clip by clip (docs/redesign.md, data engine). Needs a GPU.
 
-    python research/prelabel/clips.py MATCH START END [--clip 120] [--size 1008n] [--pose rtmw-x]
+    python research/prelabel/clips.py MATCH START END [--clip 120] [--size 1008n] [--pose rtmw-x] [--videos CAM1 CAM2]
 
 MATCH is the folder of the recording under FUTSAL_VIDEOS: its two *_sync.mp4, or where no start-aligned copies
 were cut (12/1, 12/3) the two originals that data/matches/<MATCH>/sync.json names (analyze takes the clocks'
-difference from that file). START and END are seconds on cam1's clock. Per clip of --clip seconds, each step in its own process (one model on the GPU at a time) and skipped when
+difference from that file); --videos names the two files instead (the web service). START and END are seconds on cam1's clock. Per clip of --clip seconds, each step in its own process (one model on the GPU at a time) and skipped when
 its result is there:
   boxes    python -m futsal.pipeline.analyze --no-video     FUTSAL_RUNS/<match>/<start>-<length>
   tracks   research/sam3_teacher/run.py, both cameras       FUTSAL_DATA/prelabel/work/sam3
@@ -53,8 +53,9 @@ def main():
     ap.add_argument("--clip", type=float, default=120.0)
     ap.add_argument("--size", default="1008n")
     ap.add_argument("--pose", default="rtmw-x")
+    ap.add_argument("--videos", nargs=2, metavar=("CAM1", "CAM2"), help="the two videos (else found in FUTSAL_VIDEOS/MATCH)")
     a = ap.parse_args()
-    videos = match_videos(paths.videos() / a.match)
+    videos = a.videos or match_videos(paths.videos() / a.match)
     out = paths.data() / "prelabel"
     sam, pose = out / "work" / "sam3", out / "work" / "pose"
     out.mkdir(parents=True, exist_ok=True)

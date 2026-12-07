@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>들어가기 · 풋살 분석</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><script src="/app.js"></script></head>
+<body>
+<main class="login">
+  <form class="card" id="f">
+    <h1 style="font-size:22px">풋살 분석</h1>
+    <div class="muted small">연구실 팀 암호를 넣으십시오. 암호는 서버를 띄운 사람이 알려 줍니다.</div>
+    <div><label class="f" for="pw">팀 암호</label><input id="pw" type="password" autocomplete="current-password" required autofocus></div>
+    <div><label class="f" for="name">이름 (고친 것에 붙음, 이 브라우저에만 저장)</label><input id="name" type="text" maxlength="40"></div>
+    <div id="err" class="err-text"></div>
+    <button class="btn primary" type="submit">들어가기</button>
+  </form>
+</main>
+<script>
+$('#name').value = localStorage.getItem(AUTHOR_KEY) || '';
+$('#f').onsubmit = async e => {
+  e.preventDefault();
+  $('#err').textContent = '';
+  try {
+    await POST('/api/login', { password: $('#pw').value });
+    if ($('#name').value.trim()) localStorage.setItem(AUTHOR_KEY, $('#name').value.trim());
+    const next = qs('next');
+    location.href = next && next.startsWith('/') && !next.startsWith('//') ? next : '/recordings.html';
+  } catch (err) { $('#err').textContent = err.message; }
+};
+</script>
+</body>
+</html>
