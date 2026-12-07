@@ -50,8 +50,8 @@ source = "없음 (training/court/train_court_pose*.ipynb 로 학습)"
 note = "코트 키포인트 (YOLO pose). 없으면 자동 보정은 분할 모델과 기본 방법만 씀"
 
 [ball_seq]
-file = "ball/ball_seq_v9c/best.pt"
-sha256 = "b051114a4b55c3140cc751adfdb0b2d5c851935afcd751c25aa28f9899e67bb3"
+file = "ball/ball_seq_v10/best.pt"
+sha256 = "4fd12453dd96333a48bf61458321b3d7c222881ea9f2b64522ac6e55299c4b1d"
 optional = true
-source = "training/ball/seq 9차 c: 8차와 같은 10/8 사전 라벨(75,708 조각)에 망의 폭만 2배(48, 96, 192, 320; 가중치 376만), 사람 라벨 없음 (2026-12-06). 앞선 등록은 6차(ball_seq_v6, 폭 24~160, 94만)"
-note = "연속 3프레임 히트맵 모델. 아직 파이프라인이 쓰지 않음(연구용: training.ball.seq.detect). 11/03 정답 2분의 영상 프레임(공 363개): 문턱 0.5에서 맞춤 340 / 오검출 81 (P 0.808 / R 0.937; 6차는 327 / 43), 두 카메라를 거친 경로(path.py, 후보 0.3 이상) P 0.973 / R 0.895 (325 / 9, 그중 3개는 정답에 없는 가려진 진짜 공). docs/ball-3d.md 8절 9차, docs/ball-model.md"
+source = "training/ball/seq 10차: 9차 c와 같은 망(폭 48, 96, 192, 320; 가중치 376만)을 10/8, 12/3, 12/1 세 촬영의 사전 라벨(169,810 조각)로 학습, 사람 라벨 없음 (2026-12-07). 앞선 등록은 9차 c(ball_seq_v9c, 10/8만), 6차(ball_seq_v6, 폭 24~160, 94만)"
+note = "연속 3프레임 히트맵 모델. 아직 파이프라인이 쓰지 않음(연구용: training.ball.seq.detect). 문턱은 0.4 (9차 c보다 점수를 낮게 냄). 11/03 정답 2분의 영상 프레임(공 363개, 학습에 넣지 않은 촬영): 문턱 0.4에서 맞춤 340 / 오검출 41 (P 0.892 / R 0.937; 9차 c는 문턱 0.5에서 340 / 81), 두 카메라를 거친 경로(path.py, 후보 0.3 이상) P 0.985 / R 0.909 (330 / 5; 9차 c는 325 / 9). docs/ball-3d.md 16절, docs/ball-model.md"
