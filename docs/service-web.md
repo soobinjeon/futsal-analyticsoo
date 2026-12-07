@@ -34,7 +34,7 @@ S4(매핑 확인의 시각별 겹친 그림), S5(수동 보정), S6(경기 확�
 | 공 경로 | 촬영 | CPU | `research/ball3d` game.py → labels.py → path.py |
 | 경기 나누기 | 촬영 | CPU | 공의 자리가 60초 넘게 없는 곳을 쉬는 시간으로 (`research/ball3d/games.py`) |
 | 경기 구간 확인 | 촬영 | 사람 | 구간을 고치고 확정. "끝까지 자동"이면 지나감 |
-| 사람 관측 | 경기 | GPU | `research/prelabel/clips.py` (박스, ReID, SAM 3, 관절) |
+| 사람 관측 | 경기 | GPU | `research/prelabel/clips.py` (박스, ReID, SAM 3, 관절). 선생 모델이 들어 있어 느림: 2분 조각마다 20~29분(4090) |
 | 사람 연결 | 경기 | CPU | `research/inview` look.py, game.py |
 | 결과 묶음·지표 | 경기 | CPU | 다음 판에서 (`service/web/bundle.py`) |
 
