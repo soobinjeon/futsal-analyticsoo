@@ -6,8 +6,12 @@ camera in which the ball's 3D place is known, which candidate is the ball and wh
 
 CHAIN.npz is game.py's output; the other arguments are game.py's. The ball's place at a camera's own frame is the
 chain's place at that moment: the row of the chain, or the straight line between two rows that follow each other
-within FILL_S (agree.py: longer gaps are not filled, the ball changes direction at a foot). It is put into the
-picture, and of the frame's candidates
+within FILL_S (agree.py: longer gaps are not filled, the ball changes direction at a foot). Where that is in the
+camera's picture is taken from the chain's own boxes of that camera (the row's box, or the straight line between the
+two rows' boxes), not from the 3D place put back into the picture: on a recording whose two calibrations do not
+agree well (12/1: phones 1.2 and 1.8 m up, facing each other, so the two rays are nearly parallel) the place put back
+lies 13 px beside the camera's own box (median, cam2; 0.8 px on 12/3), and a quarter of the chain's rows got a
+"placed" box beside the ball they were made of. Of the frame's candidates
   ball      the nearest one within NEAR ball sizes of that point;
   placed    no candidate there: a box of a ball's size at the point (the model did not find the ball, or it is
             behind somebody: not to be learned from without a look);
@@ -50,10 +54,11 @@ FOLLOW = {"max_s": 2.0,          # how long the ball is followed from a frame wi
           "rival": (90.0, 0.5)}  # no other candidate within [0] px that has [1] of its conf: then it is not clear
 
 
-def place_at(chain: dict, ts: np.ndarray, fill_s: float = agree.FILL_S) -> np.ndarray:
-    """(n, 3) the chain's place at the times ts (cam2's clock), NaN where it has none."""
-    tc, X, linked = chain["t"], chain["xyz"], chain["linked"]
-    out = np.full((len(ts), 3), np.nan)
+def place_at(chain: dict, ts: np.ndarray, fill_s: float = agree.FILL_S, of: str = "xyz") -> np.ndarray:
+    """(n, 3) the chain's place at the times ts (cam2's clock), NaN where it has none. of: another of the chain's
+    columns instead of the place ("box1", "box2": own_at)."""
+    tc, X, linked = chain["t"], chain[of], chain["linked"]
+    out = np.full((len(ts), X.shape[1]), np.nan)
     b = np.searchsorted(tc, ts)
     exact = (b < len(tc)) & (np.abs(tc[np.minimum(b, len(tc) - 1)] - ts) < 1e-4)
     out[exact] = X[b[exact]]
@@ -65,14 +70,23 @@ def place_at(chain: dict, ts: np.ndarray, fill_s: float = agree.FILL_S) -> np.nd
     return out
 
 
-def camera_labels(cam, times: np.ndarray, boxes: list, places: np.ndarray, wh=(1920, 1080), still: set | None = None) -> dict:
+def own_at(chain: dict, ts: np.ndarray, n: int, fill_s: float = agree.FILL_S) -> np.ndarray:
+    """(len(ts), 2) where camera n (0, 1) has the chain's ball in its own picture at the times ts (cam2's clock): the
+    centre of the row's box of that camera, between two rows the straight line; NaN where the chain has no place."""
+    return agree.centre(place_at(chain, ts, fill_s, of=("box1", "box2")[n])[:, :4])
+
+
+def camera_labels(cam, times: np.ndarray, boxes: list, places: np.ndarray, wh=(1920, 1080), still: set | None = None,
+                  own: np.ndarray | None = None) -> dict:
     """The labels of one camera: times are the camera's own, places (n, 3) the ball at each result (NaN: unknown).
-    still: game.staying()'s cells when they were told from more candidates than `boxes` (game.results_and_still)."""
+    still: game.staying()'s cells when they were told from more candidates than `boxes` (game.results_and_still).
+    own: (n, 2) where the ball is in this camera's picture at each result (own_at); without it the place is put
+    back into the picture."""
     still = game.staying(boxes, times) if still is None else still
     rows, known = [], []
     for i in np.flatnonzero(np.isfinite(places[:, 0])):
         t, X, B = float(times[i]), places[i], boxes[i]
-        uv = cam.pixel(X, t)[0]
+        uv = own[i] if own is not None and np.isfinite(own[i, 0]) else cam.pixel(X, t)[0]
         size = float(agree.ball_px(cam.C, cam.f, X))
         if not (0 <= uv[0] < wh[0] and 0 <= uv[1] < wh[1]):
             continue                                                     # the ball is outside this picture
@@ -201,8 +215,9 @@ def main():
     for n, c in enumerate(CAMS):
         times, boxes, still = res[n]
         stride = max(int(round(len(pts[n]) / len(times))), 1)
-        places = place_at(chain, times - (shift if n == 0 else 0.0))
-        L = camera_labels(cams[c], times, boxes, places, still=still)
+        on_chain = times - (shift if n == 0 else 0.0)
+        places = place_at(chain, on_chain)
+        L = camera_labels(cams[c], times, boxes, places, still=still, own=own_at(chain, on_chain, n))
         lab[c] = L = with_followed(L, boxes, followed(times, boxes, L, places))
         kinds = {k: int((L["kind"] == k).sum()) for k in (1, 2, 3, 0, -1)}
         print(f"{c}: the ball's place is known in {len(L['known'])} of {len(times)} frames ({len(L['known']) / len(times):.0%}): "

@@ -154,3 +154,33 @@ def test_games_are_the_stretches_between_long_times_without_the_ball():
     cut = games.games(t, placed, gap_s=20.0, least_s=30.0)                        # the hole of 25 s cuts the first game
     assert [round(g[0]) for g in cut] == [10, 75, 400]                            # (and the kick-about is still too short)
     assert games.games(t, np.zeros(len(t), bool)) == []
+
+
+def test_the_chains_own_box_says_where_the_ball_is_in_the_picture_not_the_place_put_back():
+    """A camera whose calibration puts the 3D place 60 px beside its own box of the ball: with the
+    chain's own boxes the candidate is the ball, in the rows and between two rows; without them a box is placed
+    beside the ball."""
+    class Cam:
+        C, f = np.array([0.0, 0.0, 2.0]), 1000.0
+
+        def pixel(self, X, t):
+            return np.array([[100 + 180 * t + 60, 500.0]])               # 6 px a frame, and 60 px off
+
+    times, boxes = rolling(10)
+    rows = [2, 3, 5, 6]                                                  # the chain's rows: frame 4 lies between two
+    chain = {"t": times[rows], "linked": np.array([False, True, True, True]),
+             "xyz": np.tile([10.0, 5.0, 0.1], (4, 1)), "box2": np.array([boxes[i][0] for i in rows])}
+    places = labels.place_at(chain, times)
+    assert np.isfinite(places[:, 0]).nonzero()[0].tolist() == [2, 3, 4, 5, 6]
+    own = labels.own_at(chain, times, 1)
+    assert np.allclose(own[4], [100 + 6 * 4, 500]) and np.isnan(own[0, 0])
+    size = float(labels.agree.ball_px(Cam.C, Cam.f, places[2]))
+    assert 60 > labels.NEAR * size + labels.MIN_PX                       # the place put back is too far from the ball
+    old = labels.camera_labels(Cam(), times, boxes, places, still=set())
+    new = labels.camera_labels(Cam(), times, boxes, places, still=set(), own=own)
+    assert (old["kind"] == 2).sum() == 5 and (old["kind"] == 1).sum() == 0
+    assert (new["kind"] == 1).sum() == 5 and (new["kind"] == 2).sum() == 0 and new["known"].tolist() == [2, 3, 4, 5, 6]
+    boxes[4] = np.zeros((0, 5))                                          # the camera has nothing in the frame between
+    hidden = labels.camera_labels(Cam(), times, boxes, places, still=set(), own=own)
+    at = hidden["box"][hidden["kind"] == 2]
+    assert len(at) == 1 and np.allclose(labels.agree.centre(at[0, :4]), [124, 500])    # placed where its own boxes say
