@@ -45,7 +45,13 @@ python -m training.ball.seq.mine   MODEL.pt VIDEO LABELS.npz cam1 CROPS_DIR   # 
 python -m training.ball.seq.score  MODEL.pt GT_DIR CACHE_DIR                  # 11/03 정답의 영상 프레임에서 채점
 python -m training.ball.seq.detect MODEL.pt VIDEO OUT.csv                     # 영상 전체의 후보 (futsal.ball.detect와 같은 CSV)
 python -m training.ball.seq.halfstep OLD.csv OUT.csv                         # v6까지의 60 fps 영상 후보를 제 프레임으로 (docs/ball-3d.md 12절)
+python -m training.ball.seq.more_frames VIDEO CROPS_DIR cam1 [--reach 4]         # 이미 자른 조각에 앞뒤 2~4번째 프레임을 더함 (같은 조각, 같은 라벨)
+python -m training.ball.seq.train  CROPS_DIR OUT_DIR --offsets -2,-1,0,1,2    # 모델이 보는 프레임을 바꿔 학습 (기본 -1,0,1)
+python -m training.ball.seq.hidden cut VIDEO LABELS.npz cam1 SET_DIR          # 자리는 아는데 후보가 없던 공(가린 공·놓친 공)의 채점 세트
+python -m training.ball.seq.hidden MODEL.pt SET_DIR                           # 그 세트에서 모델이 찾는 수
 ```
+
+- 모델이 보는 프레임은 모델 파일에 `offsets`로 들어 있고(`-1,0,1`이 기본), `detect`·`score`·`hidden`이 그대로 따릅니다. 한 걸음보다 먼 프레임을 보는 모델을 `score`로 채점하려면 정답 프레임을 `score frames ... --reach 4`로 다시 자릅니다.
 
 - 지금 등록된 모델은 10차(`ball_seq` = ball_seq_v10): 9차 c와 같은 망(`--width 48,96,192,320`)을 10/8, 12/3, 12/1 세 촬영의 라벨로 학습. 문턱 0.4. 11/03 정답 2분 한 카메라 맞춤 340 / 오검출 41, 경로 330 / 5 (docs/ball-3d.md 16절). 여러 촬영의 조각은 한 폴더에 이름 앞머리를 달리한 링크로 모아 `train`에 준다.
 - 그 앞의 등록은 9차 c(ball_seq_v9c): 8차와 같은 10/8 라벨에 망의 폭만 2배. 한 카메라 문턱 0.5에서 340 / 81(6차 327 / 43), 경로 325 / 9 (docs/ball-3d.md 8절 9차).

@@ -3,8 +3,8 @@
     python -m training.ball.seq.detect MODEL.pt VIDEO OUT.csv [--stride 0] [--low 0.05] [--from S --to S --pts PTS.npy]
 
 One result for every STRIDE-th frame (0: about 30 a second, as futsal.ball.run.stride_for), result i being the
-video's frame i * STRIDE as there; the model sees that frame with the ones STRIDE before and after (the first
-and the last result have no neighbour and are empty). Columns t, x1, y1, x2, y2, conf; a frame without
+video's frame i * STRIDE as there; the model sees that frame with the ones at its offsets (model.py: STRIDE before
+and after, unless it was trained with others; the first and the last results lack a neighbour and are empty). Columns t, x1, y1, x2, y2, conf; a frame without
 a peak of LOW or more is one row without a box, so research/ball3d/game.py reads the file as it reads the old
 model's. With --from / --to (seconds on the video's clock, PTS.npy from futsal.ball.run.frame_times) the frames
 outside are written empty without being looked at.
@@ -31,6 +31,7 @@ def main():
     fps, total = cap.get(cv2.CAP_PROP_FPS), int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     stride = int(opt["--stride"]) or max(int(round(fps / 30.0)), 1)
     low = float(opt["--low"])
+    reach = max(abs(d) for d in net.offsets) * stride                # video frames to the furthest frame the model sees
     first, last = 0, total
     if opt["--from"] is not None:
         pts = np.load(opt["--pts"])
@@ -47,14 +48,14 @@ def main():
             for b in boxes:
                 w.writerow([t, *(round(float(v), 1) for v in b[:4]), round(float(b[4]), 3)])
         while cap.grab():
-            if first - stride <= idx <= last + stride and idx % stride == 0:
+            if first - reach <= idx <= last + reach and idx % stride == 0:
                 ok, img = cap.retrieve()
                 if ok:
                     held[idx] = img
-            mid = idx - stride                                       # the result whose later neighbour this frame is
+            mid = idx - reach                                        # the result whose last frame this one is
             if mid >= 0 and mid % stride == 0:
                 boxes = []
-                three = [held.get(mid + d) for d in (-stride, 0, stride)]
+                three = [held.get(mid + d * stride) for d in net.offsets]
                 if first <= mid < last and all(im is not None for im in three):
                     pic = torch.from_numpy(np.stack(three)).cuda()
                     n, h, wd, _ = pic.shape
@@ -65,11 +66,11 @@ def main():
                     n_box += len(boxes)
                 write(mid // stride, boxes)
                 n_res += 1
-                held.pop(mid - stride, None)
+                held.pop(mid - reach, None)
                 if n_res % 5000 == 0:
                     print(f"   {n_res} results, {n_box} boxes", flush=True)
             idx += 1
-        for mid in range(idx - stride, idx):                         # the last result has no later frame
+        for mid in range(max(idx - reach, 0), idx):                  # the last results have no later frame
             if mid >= 0 and mid % stride == 0:
                 write(mid // stride, [])
                 n_res += 1

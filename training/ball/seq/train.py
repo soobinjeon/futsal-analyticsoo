@@ -2,6 +2,7 @@
 
     python -m training.ball.seq.train CROPS_DIR OUT_DIR [--epochs 20] [--batch 48] [--lr 2e-3] [--placed ignore|ball]
                                       [--width 24,48,96,160] [--workers 6] [--seed 0] [--small 0.75]
+                                      [--offsets -1,0,1]
 
 Target: 1 at the ball's centre pixel with a Gaussian of a sixth of its size around it (CenterNet's focal loss), the
 log of the size at the centre. "not ball" candidates are plain background; "ignored" boxes take no part; a "placed"
@@ -12,6 +13,9 @@ small ball of a camera with a wider lens out of the balls there are).
 After every epoch the validation crops are scored: a peak within the ball's size of a labelled ball is a hit, a peak
 elsewhere (not on an ignored or placed box) is false. OUT_DIR/best.pt is the epoch with the best F1 (the threshold
 is stored with it), OUT_DIR/last.pt the last one, OUT_DIR/log.txt the lines printed.
+--offsets: the frames the model sees, in detection steps from the labelled one (-2,-1,0,1,2: five frames;
+-3,0,3: three frames a tenth of a second apart). The same forwards and backwards, since half of the crops are given
+in reverse order. Frames further than one step away are read from more_frames.py's files.
 """
 import json
 import sys
@@ -23,15 +27,18 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import ConcatDataset, DataLoader, Dataset
 
-from .model import BallNet, peaks
+from .model import OFFSETS, BallNet, peaks
 
 CUT = 192
 THRESHOLDS = (0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6)
 
 
 class Crops(Dataset):
-    def __init__(self, stem: Path):
-        self.stem, self.x = stem, None
+    """The crops of one file set (crops.py, mine.py), each with the frames at `offsets`: the three of <stem>_x.npy and,
+    further away, more_frames.py's <stem>_x<offset>.npy."""
+
+    def __init__(self, stem: Path, offsets: tuple = OFFSETS):
+        self.stem, self.offsets, self.x, self.more = stem, tuple(offsets), None, {}
         self.y = np.load(f"{stem}_y.npy")
 
     def __len__(self):
@@ -40,22 +47,28 @@ class Crops(Dataset):
     def __getitem__(self, i):
         if self.x is None:
             self.x = np.load(f"{self.stem}_x.npy", mmap_mode="r")
-        return torch.from_numpy(np.ascontiguousarray(self.x[i])), torch.from_numpy(self.y[i])
+            self.more = {d: np.load(f"{self.stem}_x{d:+d}.npy", mmap_mode="r") for d in self.offsets if abs(d) > 1}
+        if self.offsets == OFFSETS:
+            x = np.ascontiguousarray(self.x[i])
+        else:
+            x = np.stack([self.x[i, d + 1] if abs(d) <= 1 else self.more[d][i] for d in self.offsets])
+        return torch.from_numpy(x), torch.from_numpy(self.y[i])
 
 
-def parts(root: Path, part: str) -> ConcatDataset:
-    return ConcatDataset([Crops(Path(str(p)[:-6])) for p in sorted(root.glob(f"*_{part}_y.npy"))])
+def parts(root: Path, part: str, offsets: tuple = OFFSETS) -> ConcatDataset:
+    return ConcatDataset([Crops(Path(str(p)[:-6]), offsets) for p in sorted(root.glob(f"*_{part}_y.npy"))])
 
 
 def pictures(x: torch.Tensor) -> torch.Tensor:
-    """(n, 3, s, s, 3) uint8 -> (n, 9, s, s) in -0.5..0.5."""
+    """(n, frames, s, s, 3) uint8 -> (n, 3 * frames, s, s) in -0.5..0.5."""
     n, f, h, w, _ = x.shape
     return x.permute(0, 1, 4, 2, 3).reshape(n, f * 3, h, w).float() / 255.0 - 0.5
 
 
 def changed(x: torch.Tensor, y: torch.Tensor, g: torch.Generator, small: float = 0.75) -> tuple[torch.Tensor, torch.Tensor]:
-    """A training batch: x (n, 3, S, S, 3) uint8 and y (n, ROWS, 5) on the GPU -> pictures (n, 9, m, m), labels."""
-    n, size = len(x), x.shape[2]
+    """A training batch: x (n, frames, S, S, 3) uint8 and y (n, ROWS, 5) on the GPU -> pictures (n, 3 * frames, m, m),
+    labels."""
+    n, frames, size = len(x), x.shape[1], x.shape[2]
     dev = x.device
 
     def rnd(*shape):
@@ -73,7 +86,7 @@ def changed(x: torch.Tensor, y: torch.Tensor, g: torch.Generator, small: float =
     y[mirror] = torch.stack([CUT - y[mirror][:, :, 2], y[mirror][:, :, 1], CUT - y[mirror][:, :, 0], y[mirror][:, :, 3],
                              y[mirror][:, :, 4]], -1)
     gain = 0.6 + 0.8 * rnd(n, 1, 1, 1)
-    tint = (0.92 + 0.16 * rnd(n, 3, 1, 1)).repeat(1, 3, 1, 1)        # the same for the three frames
+    tint = (0.92 + 0.16 * rnd(n, 3, 1, 1)).repeat(1, frames, 1, 1)   # the same for all the frames
     x = ((x - 0.5) * (0.75 + 0.5 * rnd(n, 1, 1, 1)) + 0.5) * gain * tint + 0.16 * (rnd(n, 1, 1, 1) - 0.5)
     soft = rnd(n) < 0.2
     x[soft] = F.avg_pool2d(x[soft], 3, 1, 1)
@@ -158,7 +171,8 @@ def f1(c: list) -> tuple[float, float, float]:
 
 def main():
     a = sys.argv[1:]
-    opt = {"--epochs": 20, "--batch": 48, "--lr": 2e-3, "--placed": "ignore", "--width": "24,48,96,160", "--workers": 6, "--seed": 0, "--small": 0.75}
+    opt = {"--epochs": 20, "--batch": 48, "--lr": 2e-3, "--placed": "ignore", "--width": "24,48,96,160", "--workers": 6, "--seed": 0, "--small": 0.75,
+           "--offsets": ",".join(str(d) for d in OFFSETS)}
     for k in list(opt):
         if k in a:
             i = a.index(k)
@@ -172,12 +186,15 @@ def main():
         print(*s, file=log, flush=True)
     torch.manual_seed(opt["--seed"])
     dev = "cuda"
-    train, val = parts(root, "train"), parts(root, "val")
+    offsets = tuple(int(v) for v in opt["--offsets"].split(","))
+    assert 0 in offsets and list(offsets) == sorted(offsets) and [-d for d in offsets[::-1]] == list(offsets), \
+        "--offsets: in order, with 0, and the same forwards and backwards"
+    train, val = parts(root, "train", offsets), parts(root, "val", offsets)
     loader = DataLoader(train, opt["--batch"], shuffle=True, num_workers=opt["--workers"], pin_memory=True, drop_last=True,
                         persistent_workers=True)
     val_loader = DataLoader(val, 64, shuffle=False, num_workers=opt["--workers"])
     width = tuple(int(v) for v in opt["--width"].split(","))
-    net = BallNet(3, width).to(dev).to(memory_format=torch.channels_last)
+    net = BallNet(len(offsets), width).to(dev).to(memory_format=torch.channels_last)
     optim = torch.optim.AdamW(net.parameters(), lr=opt["--lr"], weight_decay=1e-4)
     steps = opt["--epochs"] * len(loader)
     sched = torch.optim.lr_scheduler.OneCycleLR(optim, opt["--lr"], total_steps=steps, pct_start=0.05)
@@ -208,7 +225,7 @@ def main():
         top = max(rows, key=lambda t: rows[t][2])
         say(f"epoch {epoch + 1} validation: " + "  ".join(f"{t}: P {p:.3f} R {r:.3f}" for t, (p, r, _) in rows.items())
             + f" | best F1 {rows[top][2]:.4f} at {top}")
-        saved = {"model": net.state_dict(), "frames": 3, "width": list(width), "threshold": top, "epoch": epoch + 1,
+        saved = {"model": net.state_dict(), "frames": len(offsets), "offsets": list(offsets), "width": list(width), "threshold": top, "epoch": epoch + 1,
                  "validation": {str(t): list(v) for t, v in rows.items()}, "options": {k: str(v) for k, v in opt.items()}}
         torch.save(saved, out / "last.pt")
         if rows[top][2] > best:
