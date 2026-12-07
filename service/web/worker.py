@@ -16,6 +16,7 @@ queue, and they start again from the stage (a stage skips the outputs it already
 """
 from __future__ import annotations
 
+import os
 import socket
 import threading
 import time
@@ -194,8 +195,9 @@ class Worker:
                 todo.extend(v)
             elif isinstance(v, str):
                 p = Path(v)
-                if p.is_file() and own in p.resolve().parents:
-                    p.unlink()
+                where = Path(os.path.realpath(p.parent)) / p.name      # the entry itself, a link not followed
+                if (p.is_file() or p.is_symlink()) and own in where.parents:
+                    p.unlink()                                          # a link to imported results: the link only
                     ctx.say(f"# removed {p}")
 
     # ---- what the pages ask for ----

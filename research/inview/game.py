@@ -2,8 +2,8 @@
 docs/bev-review.md section 6).
 
     python research/inview/game.py MODEL.json HEAD.npz LABEL_DIR RUNS_DIR MATCH OUT_DIR CLIP [CLIP ...]
-                                   [--pose POSE_DIR NAME] [--min-seconds 60]
-    python research/inview/game.py --load TABLE.npz OUT_DIR [--min-seconds 60]
+                                   [--pose POSE_DIR NAME] [--min-seconds 60] [--court 40x20]
+    python research/inview/game.py --load TABLE.npz OUT_DIR [--min-seconds 60] [--court 40x20]
     python research/inview/game.py video OUT_DIR RUNS_DIR FROM_S TO_S CLIP [CLIP ...]
 
 The first assembly of the new tracking from end to end, for looking at: the analysis runs RUNS_DIR/CLIP of
@@ -17,8 +17,9 @@ the 2D viewer opens:  python -m service.view OUT_DIR
 and OUT_DIR/joints.npz, the skeletons of the same people: per camera c one row per box of a kept person, c_person,
 c_k (the row of tracks.json), c_t (the camera's clock), c_kp (23 joints: x, y in the camera's picture, score) and
 c_vis (seen 1, hidden 0, none -1); `people`, `start` and `rate` as tracks.json.
-  - a person is kept when seen inside the lines of the court for at least --min-seconds (in all; people who
-    stand at the line all game are left out); its number is the linker's;
+  - a person is kept when seen inside the lines of the court (--court length x width in metres, 40 x 20 when not
+    given; 12/1 is 35 x 17.5) for at least --min-seconds (in all; people who stand at the line all game are left
+    out); its number is the linker's;
   - a place is given where a camera sees the person, and through gaps of up to GAP_S seconds (the filter's path);
   - there are no teams and no ball yet (team "?").
 --load takes the table of boxes that feet.py --save wrote instead of the runs.
@@ -157,7 +158,11 @@ def main():
     if a[:1] == ["video"]:
         print("->", check_video(Path(a[1]), Path(a[2]), a[5:], float(a[3]), float(a[4])))
         return
+    global COURT
     min_s, pose = 60.0, None
+    if "--court" in a:
+        i = a.index("--court")
+        COURT, a = tuple(float(v) for v in a[i + 1].lower().split("x")), a[:i] + a[i + 2:]
     if "--min-seconds" in a:
         i = a.index("--min-seconds")
         min_s, a = float(a[i + 1]), a[:i] + a[i + 2:]

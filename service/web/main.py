@@ -1,6 +1,8 @@
 """The team's web service (docs/service-spec.md): venues, recordings, their processing, and (next) the review.
 
-    uvicorn service.web.main:app --host 127.0.0.1 --port 8100        # then http://127.0.0.1:8100/
+    uvicorn service.web.main:app --host 127.0.0.1 --port 8200        # then http://127.0.0.1:8200/
+
+(8100 is the monitoring hub's, service.hub.)
 
 On the cluster it runs in the GPU pod beside the data and is reached by port forwarding (docs/service-web.md).
 FUTSAL_WEB_LANES (default "cpu,gpu") says which lanes this server runs: "cpu" alone never starts a GPU stage.
@@ -25,12 +27,14 @@ import time
 from pathlib import Path
 from urllib.parse import unquote
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from futsal import paths
+from service.web import review
 from service.web import stages as S
 from service.web.db import DB, ID, KINDS, MODES, USES, root_dir
 from service.web.worker import Worker, job_id, parse_job, recording_state
@@ -121,6 +125,21 @@ class PlayerPatch(BaseModel):
     note: str | None = None
 
 
+class EditIn(BaseModel):
+    kind: str = Field(..., description="merge / split / swap / remove / ball (service/web/review.py)")
+    payload: dict
+
+
+class PersonIn(BaseModel):
+    player_id: int | None = None
+    team: str | None = Field(None, pattern=r"^(A|B|\?)$")
+    not_player: bool | None = None
+
+
+class Reviewed(BaseModel):
+    reviewed: bool = True
+
+
 # ---- the team password ----
 def password_of(root: Path, given: str | None) -> str:
     if given:
@@ -154,6 +173,7 @@ def create_app(root: str | Path | None = None, start_worker: bool = True, passwo
     worker = Worker(db, stages=stages, gates=gates, poll=poll, lanes=lanes)
     stage_map = worker.stages
     app = FastAPI(title="풋살 분석 웹", version="0.1.0")
+    app.add_middleware(GZipMiddleware, minimum_size=2000)
     app.state.db, app.state.worker = db, worker
     if start_worker:
         worker.start()
@@ -514,6 +534,77 @@ def create_app(root: str | Path | None = None, start_worker: bool = True, passwo
             else:
                 worker.plan_games(rid)
         return games(rid)
+
+    # ---- one game's review (S6) ----
+    _games: dict = {}
+
+    def game_of(rid: str, n: int) -> review.Game:
+        get_rec(rid)
+        if db.game(rid, n) is None:
+            raise HTTPException(404, "그런 경기가 없습니다")
+        folder = db.rec_dir(rid) / "games" / str(n)
+        m = folder / "manifest.json"
+        if not m.exists():
+            raise HTTPException(404, "이 경기의 결과 묶음이 아직 없습니다")
+        edits = db.edits(rid, n)
+        key = (rid, n, m.stat().st_mtime, tuple(e["id"] for e in edits), S.offset(db, rid))
+        if _games.get((rid, n), (None,))[0] != key:
+            _games[(rid, n)] = (key, review.Game(folder, edits, key[-1]))
+        return _games[(rid, n)][1]
+
+    def review_view(rid: str, n: int) -> dict:
+        g = game_of(rid, n)
+        names = db.people(rid, n)
+        return {"recording": rec_view(get_rec(rid)), "game": db.game(rid, n), "manifest": g.manifest, "offset": g.offset,
+                "people": g.people(names), "players": db.players(), "edits": db.edits(rid, n),
+                "start": float(g.t[0]) if len(g.t) else None, "end": float(g.t[-1]) if len(g.t) else None}
+
+    @app.get("/api/recordings/{rid}/games/{n}/review")
+    def game_review(rid: str, n: int):
+        return review_view(rid, n)
+
+    @app.get("/api/recordings/{rid}/games/{n}/timeline")
+    def game_timeline(rid: str, n: int):
+        return game_of(rid, n).timeline()
+
+    @app.get("/api/recordings/{rid}/games/{n}/data")
+    def game_data(rid: str, n: int, start: float = Query(..., alias="from"), to: float = 0.0, joints: bool = True):
+        if to <= start or to - start > 120:
+            raise HTTPException(400, "from < to, 120초까지")
+        return game_of(rid, n).window(start, to, joints)
+
+    @app.post("/api/recordings/{rid}/games/{n}/edits")
+    def game_edit(rid: str, n: int, body: EditIn, request: Request):
+        g = game_of(rid, n)
+        why = review.check_edit(g, body.kind, body.payload)
+        if why:
+            raise HTTPException(409, why)
+        db.add_edit(rid, n, body.kind, body.payload, author(request))
+        return review_view(rid, n)
+
+    @app.delete("/api/recordings/{rid}/games/{n}/edits/last")
+    def game_undo(rid: str, n: int):
+        game_of(rid, n)
+        if db.undo_edit(rid, n) is None:
+            raise HTTPException(409, "되돌릴 것이 없습니다")
+        return review_view(rid, n)
+
+    @app.put("/api/recordings/{rid}/games/{n}/people/{person}")
+    def game_person(rid: str, n: int, person: int, body: PersonIn):
+        g = game_of(rid, n)
+        if person not in set(g.ids.tolist()):
+            raise HTTPException(404, "그런 사람이 없습니다")
+        kw = body.model_dump(exclude_unset=True)
+        if kw.get("player_id") is not None and db.one("SELECT 1 FROM players WHERE id=?", (kw["player_id"],)) is None:
+            raise HTTPException(404, "그런 선수가 없습니다")
+        db.set_person(rid, n, person, **kw)
+        return review_view(rid, n)
+
+    @app.post("/api/recordings/{rid}/games/{n}/reviewed")
+    def game_reviewed(rid: str, n: int, body: Reviewed):
+        game_of(rid, n)
+        db.mark_game(rid, n, reviewed=body.reviewed)
+        return review_view(rid, n)
 
     # ---- running ----
     @app.post("/api/recordings/{rid}/run")

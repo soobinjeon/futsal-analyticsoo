@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>경기 확인 · 풋살 분석</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><script src="/app.js"></script>
+<style>
+main.wide { max-width: none; padding: 20px 24px; gap: 14px; }
+.vids { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.vid { position: relative; background: #2B3A31; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
+.vid video, .vid canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.vid .cap { position: absolute; left: 10px; top: 8px; color: #fff; font-size: 13px; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.vid .none { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #C9D6CE; font-size: 13px; padding: 20px; text-align: center; }
+.bar { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.chk { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+#map { width: 100%; background: #2F6B48; border-radius: 8px; display: block; }
+.issue { font: inherit; text-align: left; background: #fff; border: 1px solid var(--line2); border-radius: 8px; padding: 6px 10px; min-height: 36px;
+  cursor: pointer; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13px; }
+.issue:hover { border-color: var(--wait); }
+#tl { width: 100%; display: block; cursor: pointer; }
+.rside { flex: 2 1 400px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.list { max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.edit { font-size: 13px; display: flex; gap: 8px; color: var(--ink2); }
+.edit.undone { color: var(--muted); text-decoration: line-through; }
+kbd { font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: #F8FAF8; }
+</style></head>
+<body>
+<main class="wide">
+  <div class="row" style="gap:14px">
+    <div class="crumb"><a href="/recordings.html">촬영</a> <span>/</span> <a id="reclink" href="#"></a> <span>/</span></div>
+    <h1 style="font-size:22px" id="title">경기 확인</h1>
+    <span class="small muted" id="sub"></span>
+    <div class="row push" style="gap:8px">
+      <span class="small muted"><kbd>Space</kbd> 재생 <kbd>←</kbd><kbd>→</kbd> 한 장 <kbd>Shift</kbd>+화살표 1초</span>
+      <button class="btn primary" id="done">확인 끝</button>
+    </div>
+  </div>
+  <div class="row" style="align-items:flex-start;gap:14px">
+    <section style="flex:3 1 640px;min-width:0;display:flex;flex-direction:column;gap:10px">
+      <div class="vids">
+        <div class="vid"><video id="v1" muted playsinline preload="auto"></video><canvas id="c1"></canvas><span class="cap">카메라 1</span></div>
+        <div class="vid"><video id="v2" muted playsinline preload="auto"></video><canvas id="c2"></canvas><span class="cap">카메라 2</span></div>
+      </div>
+      <div class="bar">
+        <button class="btn" id="back">◀ 한 장</button>
+        <button class="btn" id="play" style="background:#18211C;color:#fff;border-color:#18211C;min-width:72px">재생</button>
+        <button class="btn" id="fwd">한 장 ▶</button>
+        <label class="chk">속도 <select id="rate" style="width:auto;min-height:32px;font-size:13px"><option value="1">1배</option><option value="0.5">0.5배</option><option value="0.25">0.25배</option><option value="2">2배</option><option value="4">4배</option></select></label>
+        <b id="clock">–</b><span class="small muted" id="len"></span>
+        <span class="push" style="display:flex;flex-wrap:wrap;gap:4px 14px">
+          <label class="chk"><input type="checkbox" id="o_box" checked> 박스</label>
+          <label class="chk"><input type="checkbox" id="o_skel" checked> 스켈레톤</label>
+          <label class="chk"><input type="checkbox" id="o_name" checked> 번호·이름</label>
+          <label class="chk"><input type="checkbox" id="o_ball" checked> 공</label>
+          <label class="chk"><input type="checkbox" id="o_trail" checked> 공의 꼬리</label>
+        </span>
+      </div>
+      <div class="card" style="padding:14px 16px;gap:6px">
+        <div class="row small muted" style="gap:10px"><span>사람마다 보인 구간 (맨 아래 줄은 공). 줄의 이름을 누르면 고르고, 띠를 누르면 그 시각으로</span><span class="push" id="tlinfo"></span></div>
+        <canvas id="tl" height="200"></canvas>
+      </div>
+    </section>
+    <aside class="rside">
+      <canvas id="map" width="800" height="400"></canvas>
+      <div class="card" style="padding:14px;gap:8px">
+        <div class="row" style="gap:10px"><h2 style="font-size:15px">고르기: <span id="selname">사람을 누르십시오</span></h2></div>
+        <div class="small muted" id="selinfo">지도, 영상 아래 타임라인의 줄, 영상 속 번호를 누르면 고릅니다.</div>
+        <div class="row" style="gap:8px" id="selacts" hidden>
+          <select id="other" style="width:auto;min-height:36px;font-size:13px" aria-label="다른 사람"></select>
+          <button class="btn" id="merge">합치기</button>
+          <button class="btn" id="swap">이 시각부터 맞바꾸기</button>
+          <button class="btn" id="split">이 시각에서 나누기</button>
+          <button class="btn" id="notplayer">선수 아님</button>
+        </div>
+        <div class="row" style="gap:8px" id="selplayer" hidden>
+          <select id="player" style="width:auto;min-height:36px;font-size:13px" aria-label="선수"></select>
+          <select id="team" style="width:auto;min-height:36px;font-size:13px" aria-label="팀"><option value="?">팀 모름</option><option value="A">팀 A</option><option value="B">팀 B</option></select>
+          <button class="btn" id="setplayer">선수·팀 붙이기</button>
+          <button class="btn" id="newplayer">새 선수</button>
+        </div>
+      </div>
+      <div class="card" style="padding:14px;gap:8px">
+        <div class="row" style="gap:10px"><h2 style="font-size:15px">볼 곳</h2><span class="small" style="color:#9A3A0B;font-weight:500" id="nissues"></span><span class="small muted">누르면 그 시각으로 갑니다</span></div>
+        <div class="list" id="issues"></div>
+      </div>
+      <div class="card" style="padding:14px;gap:8px">
+        <div class="row" style="gap:10px"><h2 style="font-size:15px">고친 것</h2><button class="btn mini push" id="undo">마지막 것 되돌리기</button></div>
+        <div class="list" id="edits"></div>
+      </div>
+    </aside>
+  </div>
+</main>
+<script>
+header('recordings');
+const rid = qs('id'), gn = +qs('g');
+const BASE = `/api/recordings/${encodeURIComponent(rid)}/games/${gn}`;
+const PALETTE = ['#FFD166', '#7CC4FF', '#FF8FA3', '#9BE58C', '#C9A0FF', '#FFB86B', '#6EE7D8', '#F4A3FF', '#B5D86B', '#FF7A59', '#8FB3FF', '#E6E6E6'];
+const TEAM = { A: '#E9B825', B: '#4FA3E6' };
+const EDGES = [[0,1],[0,2],[1,3],[2,4],[5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12],[11,13],[13,15],[12,14],[14,16],[15,17],[15,18],[15,19],[16,20],[16,21],[16,22]];
+const EDIT_WORD = { merge: '합침', split: '나눔', swap: '맞바꿈', remove: '선수 아님', ball: '공 지움' };
+const CHUNK = 10;
+let R = null, TL = null, T = 0, selected = null, playing = false;
+const chunks = new Map();
+let edits_seen = 0;             // data asked for before an edit is dropped when it comes
+const v1 = $('#v1'), v2 = $('#v2');
+
+function color(id) {
+  const p = R && R.people.find(x => x.id === id);
+  if (p && TEAM[p.team]) return TEAM[p.team];
+  return PALETTE[Math.abs(id) % PALETTE.length];
+}
+function nameOf(id) {
+  const p = R.people.find(x => x.id === id);
+  const pl = p && p.player_id && R.players.find(x => x.id === p.player_id);
+  return pl ? pl.name : '';
+}
+function fmtT(t) {               // minutes:seconds.tenths from the game's start
+  const s = Math.round(Math.max(0, t - R.start) * 10) / 10, m = Math.floor(s / 60);
+  return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`;
+}
+
+// ---- data ----
+function chunk(i) {
+  if (!chunks.has(i)) {
+    // a second before the chunk (the ball's trail) and a little after (the grid point nearest its end)
+    const p = GET(`${BASE}/data?from=${i * CHUNK - 1}&to=${(i + 1) * CHUNK + 0.2}`).then(d => {
+      for (const cam of ['cam1', 'cam2']) {       // skeleton rows by tenth of a second
+        const j = d.joints && d.joints[cam];
+        if (!j) continue;
+        j.by = new Map();             // a tenth can hold two frames (the camera is not exactly 30 a second): keep the nearer
+        j.t.forEach((t, r) => {
+          const k = Math.round(t * 10), cur = j.by.get(k);
+          if (!cur || Math.abs(t - k / 10) < Math.abs(j.t[cur[0]] - k / 10) - 1e-4) j.by.set(k, [r]);
+          else if (Math.abs(j.t[cur[0]] - t) < 1e-4) cur.push(r);
+        });
+      }
+      d.ready = true;
+      return d;
+    }).catch(e => { chunks.delete(i); throw e; });
+    const gen = edits_seen;
+    p.then(d => { if (gen === edits_seen) { chunks.set(i, d); draw(); } });
+    chunks.set(i, p);
+    if (chunks.size > 14) for (const k of [...chunks.keys()].filter(k => Math.abs(k - i) > 4)) chunks.delete(k);
+  }
+  const c = chunks.get(i);
+  return c && c.ready ? c : null;
+}
+function dataAt(t) { const i = Math.floor(t / CHUNK); chunk(i + 1); return chunk(i); }
+
+function placeAt(d, t) {        // {id: [x, y]} at t from the 10-a-second grid
+  const out = {};
+  if (!d) return out;
+  const p = d.people, k = Math.round((t - p.t0) * p.rate);
+  p.ids.forEach((id, i) => { const x = p.x[i][k], y = p.y[i][k]; if (x !== null && x !== undefined && y !== null) out[id] = [x, y]; });
+  return out;
+}
+function ballAt(d, t, span) {    // rows of the ball between t - span and t
+  if (!d || !d.ball) return [];
+  const b = d.ball, out = [];
+  for (let i = 0; i < b.t.length; i++) if (b.t[i] <= t + 0.02 && b.t[i] >= t - span) out.push(i);
+  return out.map(i => ({ t: b.t[i], xyz: b.xyz[i], box1: b.box1[i], box2: b.box2[i], how: b.how[i] }));
+}
+
+function rowsAt(j, t) {         // the skeleton rows nearest t, up to 0.2 s away (the joints have gaps, e.g. between clips)
+  const k = Math.round(t * 10), side = t * 10 >= k ? 1 : -1;
+  for (const q of [k, k + side, k - side, k + 2 * side, k - 2 * side]) if (j.by.has(q)) return j.by.get(q);
+  return [];
+}
+
+// ---- drawing ----
+function fit(cv) {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+  return dpr;
+}
+const hit = { c1: [], c2: [] };
+
+function drawCam(cam, t) {
+  const cv = $(cam === 'cam1' ? '#c1' : '#c2'), ctx = cv.getContext('2d');
+  const dpr = fit(cv);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const size = (R.manifest.size || {})[cam] || [1920, 1080];
+  const s = cv.width / size[0];
+  const d = dataAt(t);
+  hit[cam === 'cam1' ? 'c1' : 'c2'] = [];
+  if (!d) return;
+  const j = d.joints && d.joints[cam];
+  if (j && j.by) {
+    const rows = rowsAt(j, t);
+    for (const r of rows) {
+      const id = j.person[r], kp = j.kp[r], col = color(id);
+      const pts = [];
+      for (let q = 0; q < kp.length; q += 2) pts.push(kp[q] < 0 ? null : [kp[q] * s, kp[q + 1] * s]);
+      const ok = pts.filter(Boolean);
+      if (!ok.length) continue;
+      const xs = ok.map(p => p[0]), ys = ok.map(p => p[1]);
+      const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      const pad = 0.12 * (box[3] - box[1]);
+      const sel = id === selected;
+      ctx.lineWidth = (sel ? 3 : 1.6) * dpr;
+      ctx.strokeStyle = col;
+      if ($('#o_box').checked) ctx.strokeRect(box[0] - pad, box[1] - pad, box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad);
+      if ($('#o_skel').checked) {
+        ctx.beginPath();
+        for (const [a, b] of EDGES) if (pts[a] && pts[b]) { ctx.moveTo(...pts[a]); ctx.lineTo(...pts[b]); }
+        ctx.stroke();
+      }
+      if ($('#o_name').checked) {
+        const label = `${id}${nameOf(id) ? ' ' + nameOf(id) : ''}`;
+        ctx.font = `700 ${12 * dpr}px sans-serif`;
+        const w = ctx.measureText(label).width + 8 * dpr, h = 16 * dpr;
+        const x = (box[0] + box[2]) / 2 - w / 2, y = box[1] - pad - h - 2 * dpr;
+        ctx.fillStyle = col; ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = '#10201A'; ctx.fillText(label, x + 4 * dpr, y + 12 * dpr);
+        hit[cam === 'cam1' ? 'c1' : 'c2'].push({ id, x0: (box[0] - pad) / dpr, y0: (y) / dpr, x1: (box[2] + pad) / dpr, y1: (box[3] + pad) / dpr });
+      }
+    }
+  }
+  if ($('#o_ball').checked) {
+    const key = cam === 'cam1' ? 'box1' : 'box2';
+    const rows = ballAt(d, t, $('#o_trail').checked ? 1.0 : 0.04).filter(b => b[key] && b[key][0] !== null);
+    if ($('#o_trail').checked && rows.length > 1) {
+      ctx.strokeStyle = '#FF7A59'; ctx.lineWidth = 2 * dpr; ctx.setLineDash([4 * dpr, 4 * dpr]);
+      ctx.beginPath();
+      rows.forEach((b, i) => { const x = (b[key][0] + b[key][2]) / 2 * s, y = (b[key][1] + b[key][3]) / 2 * s; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    const last = rows[rows.length - 1];
+    if (last && t - last.t < 0.05) {
+      const b = last[key], x = (b[0] + b[2]) / 2 * s, y = (b[1] + b[3]) / 2 * s, r = Math.max(6 * dpr, (b[2] - b[0]) * s);
+      ctx.strokeStyle = '#FF7A59'; ctx.lineWidth = 3 * dpr;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.stroke();
+    }
+  }
+}
+
+function drawMap(t) {
+  const cv = $('#map'), ctx = cv.getContext('2d');
+  const L = R.manifest.court.length, W = R.manifest.court.width;
+  const dpr = fit(cv);
+  const rect = cv.getBoundingClientRect();
+  if (Math.abs(rect.height - rect.width * (W + 4) / (L + 4)) > 2) cv.style.height = `${rect.width * (W + 4) / (L + 4)}px`;
+  const m = cv.width / (L + 4), X = x => (x + 2) * m, Y = y => (y + 2) * m;
+  ctx.fillStyle = '#2F6B48'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.strokeStyle = '#EAF2EC'; ctx.lineWidth = 2 * dpr;
+  ctx.strokeRect(X(0), Y(0), L * m, W * m);
+  ctx.beginPath(); ctx.moveTo(X(L / 2), Y(0)); ctx.lineTo(X(L / 2), Y(W)); ctx.stroke();
+  ctx.beginPath(); ctx.arc(X(L / 2), Y(W / 2), 3 * m, 0, 2 * Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.arc(X(0), Y(W / 2), 6 * m, -Math.PI / 2, Math.PI / 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(X(L), Y(W / 2), 6 * m, Math.PI / 2, 3 * Math.PI / 2); ctx.stroke();
+  const d = dataAt(t);
+  const at = placeAt(d, t);
+  hit.map = [];
+  for (const [id, [x, y]] of Object.entries(at)) {
+    const p = R.people.find(q => q.id === +id);
+    if (p && p.removed) continue;
+    const r = 11 * dpr;
+    ctx.fillStyle = color(+id);
+    ctx.beginPath(); ctx.arc(X(x), Y(y), r, 0, 2 * Math.PI); ctx.fill();
+    if (+id === selected) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * dpr; ctx.stroke(); }
+    const label = String(id);
+    ctx.fillStyle = '#10201A'; ctx.font = `700 ${(label.length > 3 ? 8 : 11) * dpr}px sans-serif`; ctx.textAlign = 'center';
+    ctx.fillText(label, X(x), Y(y) + (label.length > 3 ? 3 : 4) * dpr);
+    hit.map.push({ id: +id, x: X(x) / dpr, y: Y(y) / dpr });
+  }
+  ctx.textAlign = 'left';
+  const rows = ballAt(d, t, 1.0).filter(b => b.xyz[0] !== null);
+  if (rows.length && t - rows[rows.length - 1].t < 0.1) {
+    const b = rows[rows.length - 1].xyz;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr; ctx.setLineDash([3 * dpr, 3 * dpr]);
+    ctx.beginPath(); rows.forEach((q, i) => i ? ctx.lineTo(X(q.xyz[0]), Y(q.xyz[1])) : ctx.moveTo(X(q.xyz[0]), Y(q.xyz[1]))); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#FF7A59'; ctx.lineWidth = 3 * dpr;
+    ctx.beginPath(); ctx.arc(X(b[0]), Y(b[1]), (5 + Math.min(b[2] || 0, 3) * 3) * dpr, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+  }
+}
+
+function drawTimeline() {
+  if (!TL) return;
+  const cv = $('#tl'), people = R.people.filter(p => !p.removed);
+  const rowH = 14, top = 14;
+  cv.style.height = `${top + (people.length + 1) * rowH + 4}px`;
+  const dpr = fit(cv), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const left = 150 * dpr, w = cv.width - left - 8 * dpr;
+  const X = t => left + (t - TL.start) / Math.max(TL.end - TL.start, 1) * w;
+  ctx.font = `${11 * dpr}px sans-serif`;
+  for (const it of TL.issues) { ctx.fillStyle = '#E8833A'; ctx.fillRect(X(it.t0), 0, Math.max(2 * dpr, X(it.t1) - X(it.t0)), 8 * dpr); }
+  people.forEach((p, i) => {
+    const y = (top + i * rowH) * dpr;
+    if (p.id === selected) { ctx.fillStyle = '#E2EFE7'; ctx.fillRect(0, y - 1, cv.width, rowH * dpr); }
+    ctx.fillStyle = color(p.id); ctx.beginPath(); ctx.arc(8 * dpr, y + 6 * dpr, 4 * dpr, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = '#18211C'; ctx.fillText(`${p.id} ${nameOf(p.id)}`.slice(0, 16), 16 * dpr, y + 10 * dpr);
+    ctx.fillStyle = '#56605A'; ctx.fillText(`${Math.round(p.seen * 100)}%`, 118 * dpr, y + 10 * dpr);
+    ctx.fillStyle = '#EEF2EF'; ctx.fillRect(left, y + 2 * dpr, w, 9 * dpr);
+    ctx.fillStyle = color(p.id);
+    for (const [a, b] of (TL.people[String(p.id)] || [])) ctx.fillRect(X(a), y + 2 * dpr, Math.max(1, X(b) - X(a)), 9 * dpr);
+  });
+  const y = (top + people.length * rowH) * dpr;
+  ctx.fillStyle = '#18211C'; ctx.fillText('공', 16 * dpr, y + 10 * dpr);
+  ctx.fillStyle = '#EEF2EF'; ctx.fillRect(left, y + 2 * dpr, w, 9 * dpr);
+  ctx.fillStyle = '#FF7A59';
+  for (const [a, b] of TL.ball) ctx.fillRect(X(a), y + 2 * dpr, Math.max(1, X(b) - X(a)), 9 * dpr);
+  ctx.fillStyle = '#18211C'; ctx.fillRect(X(T) - dpr, 0, 2 * dpr, cv.height);
+  cv._layout = { left: left / dpr, w: w / dpr, top, rowH, people };
+}
+
+function draw() {
+  if (!R) return;
+  $('#clock').textContent = fmtT(T);
+  drawCam('cam1', v1.dataset.t ? +v1.dataset.t : T);
+  drawCam('cam2', v2.dataset.t ? +v2.dataset.t + R.offset : T);
+  drawMap(T);
+  drawTimeline();
+}
+
+// ---- the two videos on cam1's clock ----
+function frameLoop(v, which) {
+  if (!('requestVideoFrameCallback' in HTMLVideoElement.prototype)) return;
+  const cb = (now, meta) => {
+    v.dataset.t = meta.mediaTime;
+    if (which === 1) { T = meta.mediaTime; follow(); }
+    draw();
+    v.requestVideoFrameCallback(cb);
+  };
+  v.requestVideoFrameCallback(cb);
+}
+function follow() {             // keep cam2 on cam1's clock while playing
+  if (!playing || !v2.src) return;
+  const want = T - R.offset, diff = v2.currentTime - want, rate = +$('#rate').value;
+  if (Math.abs(diff) > 0.3) v2.currentTime = Math.max(0, want);
+  else v2.playbackRate = rate * (1 - Math.max(-0.1, Math.min(0.1, diff)));
+}
+function seek(t) {
+  T = Math.max(R.start, Math.min(R.end, t));
+  v1.currentTime = T;
+  if (v2.src) v2.currentTime = Math.max(0, T - R.offset);
+  delete v1.dataset.t; delete v2.dataset.t;
+  draw();
+}
+function setPlaying(on) {
+  playing = on;
+  $('#play').textContent = on ? '멈춤' : '재생';
+  const rate = +$('#rate').value;
+  v1.playbackRate = rate; v2.playbackRate = rate;
+  if (on) { v1.play(); if (v2.src) v2.play(); }
+  else { v1.pause(); v2.pause(); seek(v1.currentTime); }
+}
+function step(dt) { if (playing) setPlaying(false); seek(T + dt); }
+
+// ---- people ----
+function select(id) {
+  const p = R.people.find(q => q.id === id);
+  selected = p ? id : null;
+  $('#selacts').hidden = $('#selplayer').hidden = !p;
+  if (!p) { $('#selname').textContent = '사람을 누르십시오'; draw(); return; }
+  $('#selname').textContent = `사람 ${id}${nameOf(id) ? ' · ' + nameOf(id) : ''}`;
+  const runs = (TL && TL.people[String(id)]) || [];
+  const first = runs.length ? runs[0][0] : null, last = runs.length ? runs[runs.length - 1][1] : null;
+  $('#selinfo').textContent = `보인 시간 ${fmtDur(p.seen_s)} (${Math.round(p.seen * 100)}%) · 뛴 거리 ${p.distance_m} m · 빠를 때 ${p.top_speed_ms} m/s`
+    + (first !== null ? ` · ${fmtT(first)}에 처음, ${fmtT(last)}에 끝` : '') + (p.removed ? ' · 선수 아님' : '');
+  $('#other').innerHTML = R.people.filter(q => q.id !== id).map(q => `<option value="${q.id}">사람 ${q.id}${nameOf(q.id) ? ' ' + esc(nameOf(q.id)) : ''}</option>`).join('');
+  $('#player').innerHTML = '<option value="">선수 없음</option>' + R.players.map(pl => `<option value="${pl.id}"${pl.id === p.player_id ? ' selected' : ''}>${esc(pl.name)}</option>`).join('');
+  $('#team').value = p.team || '?';
+  $('#notplayer').textContent = p.removed ? '선수 아님 (되돌리기로 취소)' : '선수 아님';
+  $('#notplayer').disabled = p.removed;
+  draw();
+}
+
+async function edit(kind, payload) {
+  const r = await attempt(() => POST(`${BASE}/edits`, { kind, payload }));
+  if (r) { R = r; chunks.clear(); edits_seen++; await loadTimeline(); renderSide(); select(selected); }
+}
+
+function renderSide() {
+  const g = R.game;
+  document.title = `${g.name} 확인 · 풋살 분석`;
+  $('#reclink').textContent = R.recording.title || fmtDate(R.recording.date);
+  $('#reclink').href = `/recording.html?id=${encodeURIComponent(rid)}`;
+  $('#title').textContent = `${g.name} 확인`;
+  const live = R.edits.length;
+  $('#sub').textContent = `${fmtDur(R.end - R.start)} · 사람 ${R.people.filter(p => !p.removed).length} · 고친 것 ${live}` + (g.reviewed ? ' · 확인 끝' : '');
+  $('#len').textContent = `/ ${fmtT(R.end)}`;
+  $('#done').textContent = g.reviewed ? '확인 끝 (취소)' : '확인 끝';
+  $('#edits').innerHTML = R.edits.slice().reverse().map(e => `<div class="edit"><b>${EDIT_WORD[e.kind] || e.kind}</b><span>${esc(describe(e))}</span><span class="muted push">${esc(e.author || '')} ${ago(e.created)}</span></div>`).join('')
+    || '<div class="small muted">아직 없습니다. 원본 결과는 그대로 두고 고친 것만 따로 쌓입니다.</div>';
+}
+function describe(e) {
+  const p = e.payload;
+  return { merge: `${p.b} → ${p.a}`, split: `${p.person}, ${fmtT(p.t)}부터 새 사람`, swap: `${p.a} ↔ ${p.b}, ${fmtT(p.t)}부터`,
+    remove: `${p.person}`, ball: `${fmtT(p.t0)}–${fmtT(p.t1)}` }[e.kind] || JSON.stringify(p);
+}
+function renderIssues() {
+  const list = TL.issues;
+  $('#nissues').textContent = list.length;
+  const word = { crowd: '사람 수', fast: '빠른 이동', ball_gap: '공 없음' };
+  $('#issues').innerHTML = list.map((it, i) => `<button class="issue" data-i="${i}"><b>${fmtT(it.t0)}</b><span><b>${word[it.kind] || it.kind}</b> ${esc(it.text)}</span></button>`).join('')
+    || '<div class="small muted">자동 검사에서 걸린 곳이 없습니다.</div>';
+  $('#issues').querySelectorAll('.issue').forEach(b => b.onclick = () => { const it = list[+b.dataset.i]; if (it.person !== undefined) select(it.person); seek(it.t0 - 1); });
+}
+async function loadTimeline() { TL = await GET(`${BASE}/timeline`); renderIssues(); }
+
+// ---- events ----
+$('#play').onclick = () => setPlaying(!playing);
+$('#back').onclick = () => step(-1 / 30);
+$('#fwd').onclick = () => step(1 / 30);
+$('#rate').onchange = () => { v1.playbackRate = v2.playbackRate = +$('#rate').value; };
+['o_box', 'o_skel', 'o_name', 'o_ball', 'o_trail'].forEach(k => $('#' + k).onchange = draw);
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input, select, textarea')) return;
+  if (e.code === 'Space') { e.preventDefault(); setPlaying(!playing); }
+  if (e.code === 'ArrowRight') { e.preventDefault(); step(e.shiftKey ? 1 : 1 / 30); }
+  if (e.code === 'ArrowLeft') { e.preventDefault(); step(e.shiftKey ? -1 : -1 / 30); }
+});
+$('#tl').onclick = e => {
+  const L = $('#tl')._layout; if (!L) return;
+  const r = $('#tl').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (x < L.left) { const i = Math.floor((y - L.top) / L.rowH); if (L.people[i]) select(L.people[i].id); return; }
+  seek(TL.start + (x - L.left) / L.w * (TL.end - TL.start));
+};
+$('#map').onclick = e => {
+  const r = $('#map').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const near = (hit.map || []).map(h => [Math.hypot(h.x - x, h.y - y), h.id]).sort((a, b) => a[0] - b[0])[0];
+  select(near && near[0] < 16 ? near[1] : null);
+};
+for (const [cv, key] of [['#c1', 'c1'], ['#c2', 'c2']]) {
+  $(cv).onclick = e => {
+    const r = $(cv).getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const h = hit[key].find(h => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
+    if (h) select(h.id); else setPlaying(!playing);
+  };
+}
+$('#merge').onclick = () => { const b = +$('#other').value; if (confirm(`사람 ${b}를 사람 ${selected}로 합칠까요?`)) edit('merge', { a: selected, b }); };
+$('#swap').onclick = () => edit('swap', { a: selected, b: +$('#other').value, t: T });
+$('#split').onclick = () => edit('split', { person: selected, t: T });
+$('#notplayer').onclick = () => edit('remove', { person: selected });
+$('#undo').onclick = async () => { const r = await attempt(() => DEL(`${BASE}/edits/last`), '되돌렸습니다'); if (r) { R = r; chunks.clear(); edits_seen++; await loadTimeline(); renderSide(); select(selected); } };
+$('#setplayer').onclick = async () => {
+  const body = { player_id: $('#player').value ? +$('#player').value : null, team: $('#team').value };
+  const r = await attempt(() => PUT(`${BASE}/people/${selected}`, body), '붙였습니다');
+  if (r) { R = r; renderSide(); select(selected); }
+};
+$('#newplayer').onclick = async () => {
+  const name = prompt('새 선수의 이름');
+  if (!name || !name.trim()) return;
+  const p = await attempt(() => POST('/api/players', { name: name.trim() }));
+  if (!p) return;
+  const r = await attempt(() => PUT(`${BASE}/people/${selected}`, { player_id: p.id, team: $('#team').value }), `${p.name}을 붙였습니다`);
+  if (r) { R = r; renderSide(); select(selected); }
+};
+$('#done').onclick = async () => {
+  const r = await attempt(() => POST(`${BASE}/reviewed`, { reviewed: !R.game.reviewed }));
+  if (r) { R = r; renderSide(); }
+};
+window.addEventListener('resize', draw);
+window.addEventListener('hashchange', () => { const m = /t=([\d.]+)/.exec(location.hash); if (m && R) { if (playing) setPlaying(false); seek(+m[1]); } });
+
+(async () => {
+  R = await attempt(() => GET(`${BASE}/review`));
+  if (!R) { $('#title').textContent = '결과 묶음이 아직 없습니다'; return; }
+  await loadTimeline();
+  renderSide();
+  const base = `/api/recordings/${encodeURIComponent(rid)}/view`;
+  for (const [v, cam] of [[v1, 1], [v2, 2]]) {
+    v.src = `${base}/${cam}`;
+    v.onerror = () => { v.removeAttribute('src'); v.parentElement.insertAdjacentHTML('beforeend', '<div class="none">보기용 영상이 아직 없습니다 (촬영 화면의 "보기용 영상" 단계)</div>'); };
+  }
+  frameLoop(v1, 1); frameLoop(v2, 2);
+  v1.addEventListener('loadedmetadata', () => seek(T), { once: true });
+  const hash = /t=([\d.]+)/.exec(location.hash);
+  T = hash ? +hash[1] : R.start;
+  seek(T);
+  setInterval(() => { if (!playing) return; if (!('requestVideoFrameCallback' in HTMLVideoElement.prototype)) { T = v1.currentTime; follow(); draw(); } }, 100);
+})();
+</script>
+</body>
+</html>
