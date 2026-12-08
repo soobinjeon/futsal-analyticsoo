@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>공 정답 만들기</title>
+<style>
+  :root { --bg:#f4f6f5; --ink:#1f2933; --muted:#5f6b76; --ball:#1fbf5a; --cand:#f0a020; --none:#d14343; --q:#8a63d2; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Malgun Gothic",sans-serif; font-size:14px; }
+  header { position:sticky; top:0; background:#17261f; color:#fff; padding:8px 14px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; z-index:5; }
+  header b { font-size:16px; }
+  button, select { font:inherit; padding:5px 12px; border-radius:6px; border:1px solid #ccd; background:#fff; cursor:pointer; }
+  button.primary { background:#2e8b57; color:#fff; border-color:#2e8b57; }
+  .bar { flex:1; min-width:160px; height:8px; background:#33473d; border-radius:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:#6fd39a; }
+  main { display:flex; gap:14px; padding:12px 14px; }
+  #stage { position:relative; flex:0 0 auto; width:1120px; user-select:none; }
+  #stage img { width:100%; display:block; border-radius:4px; cursor:crosshair; }
+  .box { position:absolute; border:3px solid; border-radius:3px; cursor:pointer; }
+  .box.cand { border-style:dashed; border-width:2px; }
+  .box span { position:absolute; top:-21px; left:-3px; font-size:12px; font-weight:bold; color:#fff; padding:0 4px; border-radius:3px; white-space:nowrap; }
+  .st { position:absolute; border:2px dashed #999; border-radius:50%; pointer-events:none; }
+  .guess { position:absolute; width:30px; height:30px; margin:-15px 0 0 -15px; border:2px dotted #fff; border-radius:50%; pointer-events:none; }
+  aside { flex:1; min-width:300px; max-width:420px; }
+  #zoom { width:400px; height:400px; border:4px solid #555; border-radius:4px; cursor:crosshair; display:block; background:#222; }
+  .state { margin:8px 0; font-size:15px; font-weight:bold; }
+  .acts { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 10px; }
+  .help { background:#fff; border-radius:6px; padding:10px 12px; line-height:1.7; color:var(--muted); }
+  kbd { background:#eee; border:1px solid #ccc; border-radius:3px; padding:0 5px; color:var(--ink); }
+</style>
+</head>
+<body>
+<header>
+  <b id="title">공 정답 만들기</b>
+  <span id="pos"></span>
+  <button id="prev">◀ 이전 (A)</button><button id="next">다음 (D) ▶</button>
+  <select id="filter">
+    <option value="all">모든 장면</option>
+    <option value="unseen">아직 안 본 장면</option>
+    <option value="nopath">경로 공이 없던 장면</option>
+    <option value="unclear">애매로 둔 장면</option>
+  </select>
+  <div class="bar"><i id="bar"></i></div>
+  <span id="stat"></span>
+  <button class="primary" id="save">결과 저장</button>
+</header>
+<main>
+  <div id="stage"><img id="img"></div>
+  <aside>
+    <canvas id="zoom" width="400" height="400"></canvas>
+    <div class="state" id="state"></div>
+    <div class="acts">
+      <button id="none">공 없음 (X)</button>
+      <button id="unclear">애매 (H)</button>
+      <button id="reset">처음 공으로 (R)</button>
+      <button id="smaller">박스 − ([)</button>
+      <button id="bigger">박스 + (])</button>
+    </div>
+    <div class="help">
+      <b>하는 법</b> — 장면마다 <b>경기 공</b> 하나에 초록 박스가 맞게 놓이게 하면 됩니다.<br>
+      · 초록 박스는 지금의 공입니다. 처음에는 프로그램이 찾은 공이 놓여 있습니다. <b>맞으면 그냥 다음(D)</b>으로 넘어가세요.<br>
+      · 틀렸으면 <b>공을 클릭</b>하세요(큰 사진이나 오른쪽 확대 사진 어디든). 박스가 그 자리로 옮겨 갑니다. 큰 사진 위에서 마우스를 움직이면 확대 사진이 따라오니, 공 근처를 가리킨 뒤 확대 사진에서 누르면 더 정확합니다.<br>
+      · 주황 점선은 다른 후보입니다. 그게 공이면 박스를 누르거나 번호 키 <kbd>1</kbd>~<kbd>4</kbd>를 누르세요.<br>
+      · 공이 화면에 없거나 완전히 가려졌으면 <b>공 없음(X)</b>.<br>
+      · 공인지 아닌지 정말 모르겠으면(반쯤 가림, 흐림, 공이 둘) <b>애매(H)</b>. 애매한 장면은 채점에서 빠집니다.<br>
+      · 박스는 공 가장자리에 맞추세요. 크기는 <kbd>[</kbd> <kbd>]</kbd>로 조절합니다.<br>
+      · 점선 동그라미는 코트 밖 예비 공 같은 <b>고정 물체</b>입니다. 경기 공이 아니면 무시하세요.<br>
+      · 손에 든 공, 골대 안 공도 경기 공이면 공입니다. 예비 공·다른 코트 공은 공이 아닙니다.<br>
+      · <b>처음 박스가 없는 장면도 꼭 살펴보세요</b>: 프로그램이 놓친 공을 찾는 것이 가장 중요합니다. 하얀 점선 원은 앞뒤 장면에서 짐작한 자리입니다.<br>
+      · <kbd>A</kbd>/<kbd>D</kbd> 또는 <kbd>←</kbd>/<kbd>→</kbd> 이전/다음. 진행 상황은 이 브라우저에 저장됩니다. 끝나면(또는 중간에) <b>결과 저장</b>을 눌러 파일을 보내 주세요.
+    </div>
+  </aside>
+</main>
+<script>
+const DATA = __DATA__;
+const META = __META__;
+const KEY = "gt_label_" + META.name + "_" + DATA.length;
+let S = {};
+try { S = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { S = {}; }
+const st = f => (S[f] = S[f] || { seen: false });
+const W = 1120, K = W / META.w;
+document.title = "공 정답 · " + META.title;
+document.getElementById("title").textContent = "공 정답 · " + META.title;
+const img = document.getElementById("img"), stage = document.getElementById("stage"), zoom = document.getElementById("zoom");
+let i = 0, view = null;          // view: the zoom's square in picture pixels [x0, y0, span]
+
+function ball(d) { const s = st(d.f); return "b" in s ? s.b : d.pb; }
+function how(d) { const s = st(d.f); return "how" in s ? s.how : (d.pb ? d.src : "공 없음(처음)"); }
+function sizeAt(cam, y) { const [a, b] = META.size[cam]; return Math.min(60, Math.max(6, a + b * y)); }
+function centre(b) { return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} stats(); }
+
+function guess(k) {               // where the ball may be: from the nearest pictures of the camera with a ball (2 s)
+  const d = DATA[k];
+  let before = null, after = null;
+  for (let j = k - 1; j >= 0 && DATA[j].cam === d.cam && d.t - DATA[j].t <= 2; j--) { const b = ball(DATA[j]); if (b) { before = [DATA[j].t, centre(b)]; break; } }
+  for (let j = k + 1; j < DATA.length && DATA[j].cam === d.cam && DATA[j].t - d.t <= 2; j++) { const b = ball(DATA[j]); if (b) { after = [DATA[j].t, centre(b)]; break; } }
+  if (before && after) { const w = (d.t - before[0]) / (after[0] - before[0]);
+    return [before[1][0] + w * (after[1][0] - before[1][0]), before[1][1] + w * (after[1][1] - before[1][1])]; }
+  return before ? before[1] : after ? after[1] : null;
+}
+
+function keep(k) {
+  const d = DATA[k], s = st(d.f), f = document.getElementById("filter").value;
+  if (f === "unseen") return !s.seen;
+  if (f === "nopath") return !d.pb;
+  if (f === "unclear") return !!s.u;
+  return true;
+}
+
+function stats() {
+  let seen = 0, balls = 0, none = 0, unclear = 0;
+  DATA.forEach(d => { const s = st(d.f); if (!s.seen) return; seen++; if (s.u) unclear++; else if (ball(d)) balls++; else none++; });
+  document.getElementById("stat").textContent = `본 장면 ${seen}/${DATA.length} · 공 ${balls} · 없음 ${none} · 애매 ${unclear}`;
+  document.getElementById("bar").style.width = (100 * seen / DATA.length) + "%";
+}
+
+function box(b, color, text, cls, onclick) {
+  const e = document.createElement("div"); e.className = "box " + (cls || "");
+  Object.assign(e.style, { left: (b[0] - 5) * K + "px", top: (b[1] - 5) * K + "px", width: (b[2] - b[0] + 10) * K + "px", height: (b[3] - b[1] + 10) * K + "px", borderColor: color });
+  e.innerHTML = `<span style="background:${color}">${text}</span>`;
+  e.onclick = ev => { ev.stopPropagation(); onclick(); };
+  stage.appendChild(e);
+}
+
+function drawZoom(at) {           // at: a picture point to look at (the mouse over the big picture)
+  const d = DATA[i], b = ball(d), g = guess(i), ctx = zoom.getContext("2d");
+  const c = at || (b ? centre(b) : g || [META.w / 2, META.h / 2]);
+  const span = Math.max(90, b && !at ? 5 * (b[2] - b[0]) : 5 * sizeAt(d.cam, c[1]));
+  view = [c[0] - span / 2, c[1] - span / 2, span];
+  ctx.fillStyle = "#222"; ctx.fillRect(0, 0, 400, 400);
+  if (!(img.complete && img.naturalWidth)) return;
+  ctx.drawImage(img, view[0], view[1], span, span, 0, 0, 400, 400);
+  const z = 400 / span, rect = (q, color, dash) => { ctx.setLineDash(dash || []); ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.strokeRect((q[0] - view[0]) * z, (q[1] - view[1]) * z, (q[2] - q[0]) * z, (q[3] - q[1]) * z); };
+  d.c.forEach(q => rect(q, "#f0a020", [5, 4]));
+  if (b) rect(b, "#1fbf5a");
+  ctx.setLineDash([]);
+}
+
+function render() {
+  const d = DATA[i], s = st(d.f);
+  if (!s.seen) { s.seen = true; save(); }
+  if (img.dataset.f !== d.f) { img.dataset.f = d.f; img.src = "images/" + d.f; }
+  const nx = DATA[Math.min(i + 1, DATA.length - 1)]; new Image().src = "images/" + nx.f;
+  document.getElementById("pos").textContent = `${i + 1} / ${DATA.length} · ${d.cam} · ${d.t.toFixed(1)} s`;
+  stage.querySelectorAll(".box,.st,.guess").forEach(e => e.remove());
+  META.static.filter(t => t.cam === d.cam).forEach(t => {
+    const e = document.createElement("div"); e.className = "st";
+    Object.assign(e.style, { left: (t.x - 22) * K + "px", top: (t.y - 22) * K + "px", width: 44 * K + "px", height: 44 * K + "px" });
+    stage.appendChild(e);
+  });
+  const b = ball(d);
+  d.c.forEach((q, n) => box(q, "var(--cand)", `${n + 1} 후보 ${q[4].toFixed(2)}`, "cand", () => pick(n)));
+  if (b) box(b, "var(--ball)", "공", "", () => {});
+  else { const g = guess(i); if (g) { const e = document.createElement("div"); e.className = "guess";
+    Object.assign(e.style, { left: g[0] * K + "px", top: g[1] * K + "px" }); stage.appendChild(e); } }
+  const state = document.getElementById("state");
+  state.innerHTML = s.u ? `<span style="color:var(--q)">애매 — 채점에서 빠짐</span>`
+    : b ? `<span style="color:var(--ball)">공</span> <small style="color:var(--muted)">(${how(d)})</small>`
+    : `<span style="color:var(--none)">공 없음</span> <small style="color:var(--muted)">${d.pb ? "(지움)" : "— 처음부터 박스가 없던 장면: 공이 보이면 클릭"}</small>`;
+  img.complete && img.naturalWidth ? drawZoom() : img.addEventListener("load", () => drawZoom(), { once: true });
+}
+
+function setBall(b, h) { const s = st(DATA[i].f); s.b = b; s.how = h; s.u = false; save(); render(); }
+function pick(n) { const q = DATA[i].c[n]; if (q) setBall(q.slice(0, 4), "후보 선택"); }
+function clickAt(x, y) { const r = sizeAt(DATA[i].cam, y) / 2; setBall([x - r, y - r, x + r, y + r].map(v => Math.round(v * 10) / 10), "직접 클릭"); }
+function resize(dp) { const d = DATA[i], b = ball(d); if (!b) return;
+  const [cx, cy] = centre(b), w = Math.max(4, b[2] - b[0] + dp), h = Math.max(4, b[3] - b[1] + dp);
+  setBall([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], how(d).startsWith("경로") ? "경로 크기 고침" : how(d)); }
+function go(step) {
+  let j = i;
+  do { j += step; } while (j >= 0 && j < DATA.length && !keep(j));
+  if (j >= 0 && j < DATA.length) { i = j; render(); }
+}
+
+img.onmousemove = ev => { const r = img.getBoundingClientRect(); drawZoom([(ev.clientX - r.left) * META.w / r.width, (ev.clientY - r.top) * META.h / r.height]); };
+img.onclick = ev => { const r = img.getBoundingClientRect(); clickAt((ev.clientX - r.left) * META.w / r.width, (ev.clientY - r.top) * META.h / r.height); };
+zoom.onclick = ev => { if (!view) return; const r = zoom.getBoundingClientRect();
+  clickAt(view[0] + (ev.clientX - r.left) / r.width * view[2], view[1] + (ev.clientY - r.top) / r.height * view[2]); };
+document.getElementById("prev").onclick = () => go(-1);
+document.getElementById("next").onclick = () => go(1);
+document.getElementById("none").onclick = () => setBall(null, "공 없음");
+document.getElementById("unclear").onclick = () => { const s = st(DATA[i].f); s.u = !s.u; save(); render(); };
+document.getElementById("reset").onclick = () => { const s = st(DATA[i].f); delete s.b; delete s.how; s.u = false; save(); render(); };
+document.getElementById("smaller").onclick = () => resize(-2);
+document.getElementById("bigger").onclick = () => resize(2);
+document.getElementById("filter").onchange = () => { if (!keep(i)) go(1); if (!keep(i)) go(-1); render(); };
+document.addEventListener("keydown", ev => {
+  if (ev.target.tagName === "SELECT") return;
+  const k = ev.key;
+  if (k === "a" || k === "A" || k === "ArrowLeft") go(-1);
+  else if (k === "d" || k === "D" || k === "ArrowRight") go(1);
+  else if (k === "x" || k === "X") document.getElementById("none").click();
+  else if (k === "h" || k === "H") document.getElementById("unclear").click();
+  else if (k === "r" || k === "R") document.getElementById("reset").click();
+  else if (k === "[") resize(-2);
+  else if (k === "]") resize(2);
+  else if (/^[1-9]$/.test(k)) pick(+k - 1);
+  else return;
+  ev.preventDefault();
+});
+document.getElementById("save").onclick = () => {
+  const out = DATA.map(d => { const s = st(d.f); return { file: d.f, seen: !!s.seen, ball: s.u ? null : ball(d), how: how(d), unclear: !!s.u }; });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: "application/json" }));
+  a.download = META.name + ".json"; a.click();
+};
+const first = DATA.findIndex(d => !st(d.f).seen);
+i = first < 0 ? 0 : first;
+stats(); render();
+</script>
+</body>
+</html>

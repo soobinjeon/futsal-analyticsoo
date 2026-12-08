@@ -23,6 +23,7 @@ from futsal import models, paths
 CONF, IOU = 0.25, 0.3
 PARKED_PX = 22.0              # 00_읽어주세요.txt: "22픽셀 안에 잡힌 검출은 빼야 함"
 LEFT_OUT, LEFT_PX = "gt_left_out.csv", 12.0    # one picture's boxes that are not counted (gt_more merge), and how near
+FILES = "gt_files.txt"        # gt_new.py: the pictures that count
 
 
 def gt_dir() -> Path:
@@ -30,9 +31,14 @@ def gt_dir() -> Path:
 
 
 def load_gt(root: Path) -> tuple[list[str], dict[str, tuple]]:
-    """All frame files and {file: (x1, y1, x2, y2)} of the frames with a ball."""
+    """All frame files and {file: (x1, y1, x2, y2)} of the frames with a ball. A folder of gt_new.py has gt.csv in
+    place of gt_1103.csv, and FILES: only the pictures in it are counted (looked at, and not unclear)."""
     files = sorted(p.name for p in (root / "images").glob("*.jpg"))
-    with open(root / "gt_1103.csv", encoding="utf-8-sig", newline="") as f:
+    if (root / FILES).exists():
+        listed = set((root / FILES).read_text(encoding="utf-8").split())
+        files = [f for f in files if f in listed]
+    name = "gt.csv" if (root / "gt.csv").exists() else "gt_1103.csv"
+    with open(root / name, encoding="utf-8-sig", newline="") as f:
         gt = {r["file"]: tuple(float(r[k]) for k in ("x1", "y1", "x2", "y2")) for r in csv.DictReader(f)}
     return files, gt
 
