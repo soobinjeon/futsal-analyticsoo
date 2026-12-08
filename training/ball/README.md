@@ -34,6 +34,14 @@ python -m training.register ball <best.pt> --version <이름> --metrics metrics.
 
 **정답 보강 (2026-12-06): 공 338 → 363개.** 정답은 SAM 3와 그때의 공 모델이 낸 후보를 사람이 확인한 것이라, 둘 다 못 찾은 공(발 밑의 작은 공, 흐려진 공)이 빠져 있었고 새 모델이 그런 공을 찾으면 오검출로 세어졌습니다. `training/ball/gt_more.py`가 새 모델이 찾았는데 정답과 다른 박스를 확인하는 페이지를 만들고(`page`), 확인 결과를 정답에 합칩니다(`merge`). 연속 프레임 모델 v5·v6의 박스 145개를 사람이 확인해 공 25개를 더하고 4개의 박스를 넓혔습니다. 사람이 판단하지 못한 박스 5개는 `gt_left_out.csv`에 있고 예비공처럼 세지 않습니다. 위 표는 보강 전 정답(`gt_1103.before_more.csv`)으로 잰 것입니다. 보강 뒤의 점수는 [docs/ball-3d.md](../../docs/ball-3d.md) 8절 "정답을 보강한 뒤".
 
+**정답 늘리기 (`training/ball/gt_new.py`, 2026-12-08).** 11/03의 2분만으로는 모델 사이의 몇 개 차이를 가를 수 없어서, 다른 구간과 다른 날의 정답을 더 만듭니다. 영상의 몇 구간에서 두 카메라를 0.5초마다 잘라 두고, 경로(`research/ball3d/path.py`)가 찾은 공을 처음 박스로 놓은 페이지에서 사람이 고칩니다. 결과는 `eval.load_gt`가 그대로 읽는 폴더가 됩니다(`gt.csv`, 그리고 사람이 본 장면 목록 `gt_files.txt`). 방법과 구간은 [docs/ball-3d.md](../../docs/ball-3d.md) 18절.
+
+```bash
+python -m training.ball.gt_new cut   GT_DIR VIDEO1 VIDEO2 PTS1.npy PTS2.npy SHIFT 2760-2910,3450-3600 --path PATH.npz --cands C1.csv C2.csv
+python -m training.ball.gt_new page  GT_DIR                       # gt_label.html을 고친 뒤 페이지만 다시
+python -m training.ball.gt_new merge GT_DIR label_*.json [--write]  # 사람이 저장한 파일 → gt.csv, gt_files.txt
+```
+
 ## 연속 프레임 모델 (`training/ball/seq`, 재설계 3단계)
 
 연속 3프레임을 넣어 공 중심의 히트맵을 내는 작은 망입니다. 사람이 단 라벨 없이, 두 카메라 사슬이 만든 10/8의 사전 라벨(`research/ball3d/labels.py`)로 학습합니다. 방법과 점수는 [docs/ball-3d.md 8절](../../docs/ball-3d.md)에 있습니다.
